@@ -84,4 +84,27 @@ class UrlUtilsTest {
         assertEquals("Trang chủ", UrlUtils.extractDisplayHost(UrlUtils.HOME_URL))
         assertEquals("uBlock Origin", UrlUtils.extractDisplayHost("moz-extension://xyz/dashboard.html"))
     }
+
+    @Test
+    fun `cleanTrackingParams strips trackers and preserves meaningful query and fragment`() {
+        assertEquals(
+            "https://example.com/watch?v=abc123#t=10s",
+            UrlUtils.cleanTrackingParams("https://example.com/watch?v=abc123&utm_source=fb&fbclid=xyz#t=10s")
+        )
+        assertEquals(
+            "https://youtu.be/dQw4w9WgXcQ",
+            UrlUtils.cleanTrackingParams("https://youtu.be/dQw4w9WgXcQ?si=track123")
+        )
+        assertEquals(
+            "https://news.example.com/post?id=42",
+            UrlUtils.cleanTrackingParams("https://news.example.com/post?gclid=1&id=42&igsh=abc")
+        )
+    }
+
+    @Test
+    fun `extractNormalizedHost lowercases host and ignores ports or blanks`() {
+        assertEquals("www.vnexpress.net", UrlUtils.extractNormalizedHost("https://WWW.VnExpress.net:443/tin-tuc"))
+        assertEquals("", UrlUtils.extractNormalizedHost(null))
+        assertEquals("", UrlUtils.extractNormalizedHost("about:home"))
+    }
 }

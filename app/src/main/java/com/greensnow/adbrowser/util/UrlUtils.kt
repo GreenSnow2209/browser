@@ -14,6 +14,12 @@ object UrlUtils {
     private val LOCALHOST_REGEX = Regex("^localhost(:\\d{1,5})?([/?#].*)?$", RegexOption.IGNORE_CASE)
     private val DOMAIN_REGEX = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(:\\d{1,5})?([/?#].*)?$")
 
+    private val TRACKING_EXACT_PARAMS = setOf(
+        "fbclid", "gclid", "dclid", "yclid", "msclkid",
+        "mc_cid", "mc_eid", "igshid", "igsh", "si",
+        "ref_src", "ref_url", "_hsenc", "_hsmi", "spm"
+    )
+
     fun isInternalHome(url: String?): Boolean {
         return url.isNullOrBlank() || url.equals(HOME_URL, ignoreCase = true)
     }
@@ -54,6 +60,41 @@ object UrlUtils {
             if (host.isNullOrBlank()) url else host.removePrefix("www.")
         } catch (_: Exception) {
             url
+        }
+    }
+
+    fun extractNormalizedHost(url: String?): String {
+        val trimmed = url?.trim().orEmpty()
+        if (trimmed.isEmpty() || isInternalHome(trimmed)) return ""
+        return try {
+            URI(trimmed).host?.trim()?.lowercase().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun cleanTrackingParams(url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return trimmed
+        return try {
+            val parsed = URI(trimmed)
+            val rawQuery = parsed.rawQuery ?: return trimmed
+            val kept = rawQuery.split('&')
+                .filter { it.isNotEmpty() }
+                .filterNot { pair ->
+                    val key = pair.substringBefore('=').lowercase()
+                    key.startsWith("utm_") || key in TRACKING_EXACT_PARAMS
+                }
+            val newQuery = if (kept.isEmpty()) null else kept.joinToString("&")
+            URI(
+                parsed.scheme,
+                parsed.rawAuthority,
+                parsed.rawPath,
+                newQuery,
+                parsed.rawFragment
+            ).toString()
+        } catch (_: Exception) {
+            trimmed
         }
     }
 }
