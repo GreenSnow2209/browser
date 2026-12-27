@@ -5,6 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val targetAbi = (project.findProperty("targetAbi") as String?) ?: "arm64-v8a"
+
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
@@ -28,8 +30,13 @@ android {
         versionName = "1.0.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf(targetAbi)
         }
+    }
+
+    androidResources {
+        // Override default ignoreAssetsPattern to omit <dir>_* so uBlock Origin's _locales/ is packaged
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
     }
 
     signingConfigs {
@@ -100,7 +107,7 @@ kotlin {
 }
 
 dependencies {
-    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:162.0.20261218144139")
+    implementation("org.mozilla.geckoview:geckoview-$targetAbi:162.0.20261218144139")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")

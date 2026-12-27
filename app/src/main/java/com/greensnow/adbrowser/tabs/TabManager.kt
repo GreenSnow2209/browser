@@ -66,6 +66,30 @@ class TabManager<S>(
         return newTab
     }
 
+    fun openTabWithSession(
+        url: String = UrlUtils.HOME_URL,
+        isPrivate: Boolean = false,
+        isDesktop: Boolean = false,
+        session: S,
+        select: Boolean = true
+    ): BrowserTab {
+        val id = UUID.randomUUID().toString()
+        sessions[id] = session
+        touchLru(id)
+        val newTab = BrowserTab(
+            id = id,
+            url = url,
+            isPrivate = isPrivate,
+            isDesktopMode = isDesktop
+        )
+        _tabsFlow.value = _tabsFlow.value + newTab
+        if (select) {
+            _activeTabFlow.value = newTab
+        }
+        enforceSessionLimit()
+        return newTab
+    }
+
     fun selectTab(tabId: String) {
         val found = _tabsFlow.value.firstOrNull { it.id == tabId } ?: return
         touchLru(tabId)

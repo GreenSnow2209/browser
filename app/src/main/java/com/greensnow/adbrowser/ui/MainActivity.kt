@@ -1470,18 +1470,27 @@ class MainActivity :
 
                 val targetUrl = if (uri.isBlank()) "about:blank" else uri
                 val childPaused = isHostCurrentlyPaused(targetUrl, isPrivate)
-                val newTab = tabManager.openTab(
+                val childSession = GeckoEngine.createUnopenedSession(
+                    isPrivate = isPrivate,
+                    isDesktop = prefs.defaultDesktopMode
+                )
+                childSession.settings.useTrackingProtection = !childPaused
+                val newTab = tabManager.openTabWithSession(
                     url = targetUrl,
                     isPrivate = isPrivate,
                     isDesktop = prefs.defaultDesktopMode,
-                    select = true
+                    session = childSession,
+                    select = false
                 )
-                val childSession = tabManager.getSession(newTab.id)!!
-                childSession.settings.useTrackingProtection = !childPaused
                 if (childPaused) {
                     tabManager.updateTab(newTab.id) { it.copy(isSiteShieldPaused = true) }
                 }
                 ensureDelegatesAttached(newTab.id, childSession)
+                uiHandler.post {
+                    if (!isDestroyed && !isFinishing) {
+                        tabManager.selectTab(newTab.id)
+                    }
+                }
                 return GeckoResult.fromValue(childSession)
             }
         }
@@ -1656,6 +1665,66 @@ class MainActivity :
 
                     else -> GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
                 }
+            }
+        }
+
+        session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onPopupPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.PopupPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val uri = prompt.targetUri.orEmpty()
+                if (uri.isNotBlank() && ExternalSchemeGuard.classifyUri(uri) != UriAction.ALLOW_IN_BROWSER) {
+                    return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
+                }
+                val tab = tabManager.tabsFlow.value.firstOrNull { it.id == tabId }
+                val isPrivate = tab?.isPrivate ?: false
+                val paused = isHostCurrentlyPaused(tab?.url, isPrivate)
+                val withinWindow = (System.currentTimeMillis() - lastTrustedBlankTimestamp) <= POPUP_CLICK_WINDOW_MS
+                val matchesTrusted = withinWindow && (
+                    uri.isBlank() ||
+                        uri.equals("about:blank", ignoreCase = true) ||
+                        uri == lastTrustedBlankUrl ||
+                        lastTrustedBlankUrl.startsWith(uri.substringBefore('#'))
+                    )
+                if (!prefs.popupBlockStrict || paused || matchesTrusted) {
+                    return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
+                }
+                runOnUiThread { showPopupBlockedSnackbar(uri) }
+                return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
+            }
+
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setPositiveButton(android.R.string.ok) { _, _ -> result.complete(prompt.dismiss()) }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(prompt.title)
+                    .setMessage(prompt.message)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
+                    }
+                    .setNegativeButton(android.R.string.cancel) { _, _ ->
+                        result.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+                    }
+                    .setOnCancelListener { result.complete(prompt.dismiss()) }
+                    .show()
+                return result
             }
         }
     }

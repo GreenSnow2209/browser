@@ -18,6 +18,7 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
+import java.io.File
 
 object GeckoEngine {
     private const val TAG = "GeckoEngine"
@@ -85,7 +86,10 @@ object GeckoEngine {
                 .queryParameterStrippingPrivateBrowsingEnabled(true)
                 .build()
 
+            val runtimeConfigFile = ensureRuntimeConfigFile(appContext)
+
             val runtimeSettings = GeckoRuntimeSettings.Builder()
+                .configFilePath(runtimeConfigFile.absolutePath)
                 .contentBlocking(contentBlockingSettings)
                 .javaScriptEnabled(true)
                 .globalPrivacyControlEnabled(true)
@@ -117,6 +121,20 @@ object GeckoEngine {
             installExtensions(created, prefs)
             return created
         }
+    }
+
+    private fun ensureRuntimeConfigFile(context: Context): File {
+        val file = File(context.filesDir, "geckoview-config.yaml")
+        val content = """
+            prefs:
+              dom.max_chrome_script_run_time: 0
+              dom.max_ext_content_script_run_time: 0
+              dom.max_script_run_time: 0
+        """.trimIndent() + "\n"
+        if (!file.exists() || runCatching { file.readText() }.getOrNull() != content) {
+            file.writeText(content)
+        }
+        return file
     }
 
     private fun installExtensions(geckoRuntime: GeckoRuntime, prefs: BrowserPrefs) {
@@ -225,8 +243,7 @@ object GeckoEngine {
 
     fun getRuntime(context: Context): GeckoRuntime = init(context)
 
-    fun createSession(context: Context, isPrivate: Boolean, isDesktop: Boolean): GeckoSession {
-        val rt = init(context)
+    fun createUnopenedSession(isPrivate: Boolean, isDesktop: Boolean): GeckoSession {
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(isPrivate)
             .useTrackingProtection(true)
@@ -235,7 +252,12 @@ object GeckoEngine {
                 else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
             )
             .build()
-        return GeckoSession(settings).apply {
+        return GeckoSession(settings)
+    }
+
+    fun createSession(context: Context, isPrivate: Boolean, isDesktop: Boolean): GeckoSession {
+        val rt = init(context)
+        return createUnopenedSession(isPrivate, isDesktop).apply {
             open(rt)
         }
     }

@@ -170,4 +170,26 @@ class TabManagerTest {
         manager.closeTab(p2.id)
         assertEquals(1, clearedCount)
     }
+
+    @Test
+    fun `openTabWithSession registers caller-provided session without calling sessionFactory`() {
+        val (manager, created) = createManager()
+        val initialCreatedCount = created.size
+        val prebuilt = FakeSession(isPrivate = false, isDesktop = true)
+
+        val tab = manager.openTabWithSession(
+            url = "https://popup.example",
+            isPrivate = false,
+            isDesktop = true,
+            session = prebuilt,
+            select = false
+        )
+
+        assertEquals(initialCreatedCount, created.size)
+        assertEquals(prebuilt, manager.getSession(tab.id))
+        assertTrue(manager.activeTabFlow.value.id != tab.id)
+
+        manager.selectTab(tab.id)
+        assertEquals(tab.id, manager.activeTabFlow.value.id)
+    }
 }

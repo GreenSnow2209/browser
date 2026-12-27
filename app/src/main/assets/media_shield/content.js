@@ -85,7 +85,16 @@
                             return null;
                         }
                     }
-                    return origOpen.apply(this, arguments);
+                    switch (arguments.length) {
+                        case 0:
+                            return origOpen.call(this);
+                        case 1:
+                            return origOpen.call(this, url);
+                        case 2:
+                            return origOpen.call(this, url, name);
+                        default:
+                            return origOpen.call(this, url, name, features);
+                    }
                 }, pageWin);
             }
         }
