@@ -19,6 +19,12 @@ data class HistoryItem(
     val visitedAt: Long
 )
 
+data class FrequentSite(
+    val title: String,
+    val url: String,
+    val visitCount: Int
+)
+
 class BrowserDatabase(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
@@ -168,6 +174,32 @@ class BrowserDatabase(context: Context) :
 
     fun clearHistory() {
         writableDatabase.delete("history", null, null)
+    }
+
+    fun getFrequentSites(limit: Int = 6): List<FrequentSite> {
+        val safeLimit = limit.coerceAtLeast(1)
+        val result = mutableListOf<FrequentSite>()
+        readableDatabase.rawQuery(
+            """
+            SELECT MAX(title), url, COUNT(*) AS visit_count
+            FROM history
+            GROUP BY url
+            ORDER BY visit_count DESC, MAX(visited_at) DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(safeLimit.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    FrequentSite(
+                        title = cursor.getString(0),
+                        url = cursor.getString(1),
+                        visitCount = cursor.getInt(2)
+                    )
+                )
+            }
+        }
+        return result
     }
 
     companion object {

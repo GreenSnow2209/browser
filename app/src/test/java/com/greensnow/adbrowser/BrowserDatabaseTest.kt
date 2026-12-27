@@ -81,4 +81,23 @@ class BrowserDatabaseTest {
         db.updateLatestHistoryTitle("https://example.com/article", "Real Article Title", isPrivate = false)
         assertEquals("Real Article Title", db.getHistory().first().title)
     }
+
+    @Test
+    fun `getFrequentSites ranks normal visits and excludes private and internal urls`() {
+        repeat(3) {
+            db.recordHistory("Example", "https://example.com", isPrivate = false)
+        }
+        db.recordHistory("VnExpress", "https://vnexpress.net", isPrivate = false)
+        repeat(5) {
+            db.recordHistory("Secret", "https://secret.example.com", isPrivate = true)
+        }
+        db.recordHistory("Home", "about:home", isPrivate = false)
+
+        val frequent = db.getFrequentSites(6)
+        assertEquals(2, frequent.size)
+        assertEquals("https://example.com", frequent[0].url)
+        assertEquals(3, frequent[0].visitCount)
+        assertEquals("https://vnexpress.net", frequent[1].url)
+        assertEquals(1, frequent[1].visitCount)
+    }
 }

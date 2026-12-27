@@ -4,10 +4,14 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.greensnow.adbrowser.R
 import com.greensnow.adbrowser.data.BrowserDatabase
 import com.greensnow.adbrowser.databinding.ActivityListBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BookmarksActivity : AppCompatActivity() {
 
@@ -31,20 +35,29 @@ class BookmarksActivity : AppCompatActivity() {
                 finish()
             },
             onDelete = { item ->
-                db.removeBookmarkByUrl(item.url)
-                loadItems()
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        db.removeBookmarkByUrl(item.url)
+                    }
+                    loadItems()
+                }
             }
         )
 
+        binding.rvItems.setHasFixedSize(true)
         binding.rvItems.layoutManager = LinearLayoutManager(this)
         binding.rvItems.adapter = adapter
         loadItems()
     }
 
     private fun loadItems() {
-        val rows = db.getAllBookmarks().map { SavedPageRow(it.id, it.title, it.url) }
-        adapter.submitList(rows)
-        binding.tvEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        lifecycleScope.launch {
+            val rows = withContext(Dispatchers.IO) {
+                db.getAllBookmarks().map { SavedPageRow(it.id, it.title, it.url) }
+            }
+            adapter.submitList(rows)
+            binding.tvEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        }
     }
 
     override fun onDestroy() {
