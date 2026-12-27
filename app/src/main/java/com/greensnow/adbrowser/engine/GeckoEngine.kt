@@ -6,6 +6,8 @@ import com.greensnow.adbrowser.data.BrowserPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -20,9 +22,22 @@ object GeckoEngine {
     private const val TAG = "GeckoEngine"
     private const val UBLOCK_ID = "uBlock0@raymondhill.net"
     private const val UBLOCK_ASSET_URI = "resource://android/assets/ublock/"
+    private const val MEDIA_SHIELD_ID = "media-shield@greensnow.adbrowser"
+    private const val MEDIA_SHIELD_ASSET_URI = "resource://android/assets/media_shield/"
+    private const val MEDIA_SHIELD_NATIVE_APP = "media_shield"
+    private const val ADGUARD_DOH_URI = "https://dns.adguard-dns.com/dns-query"
 
     @Volatile
     private var runtime: GeckoRuntime? = null
+
+    @Volatile
+    private var mediaShieldPort: WebExtension.Port? = null
+
+    @Volatile
+    private var pendingPolicyPayload: JSONObject? = null
+
+    @Volatile
+    private var mediaShieldEventListener: ((JSONObject) -> Unit)? = null
 
     private val _uBlockReady = MutableStateFlow(false)
     val uBlockReady: StateFlow<Boolean> = _uBlockReady.asStateFlow()
@@ -33,6 +48,12 @@ object GeckoEngine {
     private val _uBlockVersion = MutableStateFlow<String?>(null)
     val uBlockVersion: StateFlow<String?> = _uBlockVersion.asStateFlow()
 
+    private val _uBlockExtension = MutableStateFlow<WebExtension?>(null)
+    val uBlockExtension: StateFlow<WebExtension?> = _uBlockExtension.asStateFlow()
+
+    private val _mediaShieldExtension = MutableStateFlow<WebExtension?>(null)
+    val mediaShieldExtension: StateFlow<WebExtension?> = _mediaShieldExtension.asStateFlow()
+
     fun init(context: Context): GeckoRuntime {
         runtime?.let { return it }
         synchronized(this) {
@@ -42,10 +63,15 @@ object GeckoEngine {
 
             val contentBlockingSettings = ContentBlocking.Settings.Builder()
                 .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
+                .enhancedTrackingProtectionCategory(ContentBlocking.EtpCategory.STRICT)
                 .antiTracking(ContentBlocking.AntiTracking.STRICT)
                 .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
                 .cookieBehaviorPrivateMode(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
                 .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
+                .bounceTrackingProtectionMode(
+                    ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED
+                )
+                .emailTrackerBlockingPrivateMode(true)
                 .strictSocialTrackingProtection(true)
                 .cookiePurging(true)
                 .queryParameterStrippingEnabled(true)
@@ -57,20 +83,33 @@ object GeckoEngine {
                 .javaScriptEnabled(true)
                 .globalPrivacyControlEnabled(true)
                 .automaticFontSizeAdjustment(true)
+                .lowMemoryDetection(true)
+                .glMsaaLevel(0)
+                .setLnaBlocking(true)
+                .setLnaBlockTrackers(true)
+                .setLnaEnabled(true)
+                .trustedRecursiveResolverMode(
+                    if (prefs.adGuardDnsEnabled) GeckoRuntimeSettings.TRR_MODE_FIRST
+                    else GeckoRuntimeSettings.TRR_MODE_OFF
+                )
+                .trustedRecursiveResolverUri(ADGUARD_DOH_URI)
                 .allowInsecureConnections(
                     if (prefs.httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY
                     else GeckoRuntimeSettings.ALLOW_ALL
                 )
                 .build()
 
+            runtimeSettings.setFingerprintingProtection(true)
+            runtimeSettings.setBaselineFingerprintingProtection(true)
+
             val created = GeckoRuntime.create(appContext, runtimeSettings)
             runtime = created
-            installUBlockOrigin(created)
+            installExtensions(created, prefs)
             return created
         }
     }
 
-    private fun installUBlockOrigin(geckoRuntime: GeckoRuntime) {
+    private fun installExtensions(geckoRuntime: GeckoRuntime, prefs: BrowserPrefs) {
         val controller = geckoRuntime.webExtensionController
         controller.promptDelegate = object : WebExtensionController.PromptDelegate {
             override fun onInstallPromptRequest(
@@ -79,7 +118,7 @@ object GeckoEngine {
                 origins: Array<out String>,
                 dataCollectionPermissions: Array<out String>
             ): GeckoResult<WebExtension.PermissionPromptResponse> {
-                if (extension.id == UBLOCK_ID) {
+                if (extension.id == UBLOCK_ID || extension.id == MEDIA_SHIELD_ID) {
                     return GeckoResult.fromValue(
                         WebExtension.PermissionPromptResponse(true, true, false)
                     )
@@ -107,9 +146,59 @@ object GeckoEngine {
                 Log.e(TAG, "Failed to initialize built-in uBlock Origin", error)
             }
         )
+
+        syncMediaShieldPolicy(
+            pausedHosts = prefs.getWhitelistedHosts(),
+            antiNagUnlock = prefs.antiNagUnlockEnabled,
+            popupBlockStrict = prefs.popupBlockStrict
+        )
+
+        controller.ensureBuiltIn(MEDIA_SHIELD_ASSET_URI, MEDIA_SHIELD_ID).accept(
+            { extension ->
+                if (extension == null) return@accept
+                controller.setAllowedInPrivateBrowsing(extension, true).accept(
+                    { updated ->
+                        bindMediaShieldMessaging(updated ?: extension)
+                    },
+                    { error ->
+                        bindMediaShieldMessaging(extension)
+                        Log.w(TAG, "Failed to set private browsing on media_shield", error)
+                    }
+                )
+            },
+            { error ->
+                Log.e(TAG, "Failed to initialize built-in media_shield", error)
+            }
+        )
+    }
+
+    private fun bindMediaShieldMessaging(extension: WebExtension) {
+        extension.setMessageDelegate(object : WebExtension.MessageDelegate {
+            override fun onConnect(port: WebExtension.Port) {
+                mediaShieldPort = port
+                port.setDelegate(object : WebExtension.PortDelegate {
+                    override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                        val json = message as? JSONObject ?: return
+                        mediaShieldEventListener?.invoke(json)
+                    }
+
+                    override fun onDisconnect(port: WebExtension.Port) {
+                        if (mediaShieldPort === port) {
+                            mediaShieldPort = null
+                        }
+                    }
+                })
+                pendingPolicyPayload?.let { payload ->
+                    postToMediaShield(payload)
+                }
+            }
+        }, MEDIA_SHIELD_NATIVE_APP)
+        _mediaShieldExtension.value = extension
+        Log.i(TAG, "media_shield extension ready")
     }
 
     private fun publishUBlockMetadata(extension: WebExtension) {
+        _uBlockExtension.value = extension
         _uBlockVersion.value = extension.metaData.version
         _uBlockDashboardUrl.value = extension.metaData.optionsPageUrl
         _uBlockReady.value = true
@@ -133,10 +222,76 @@ object GeckoEngine {
         }
     }
 
+    fun setTabActive(session: GeckoSession, active: Boolean) {
+        session.setActive(active)
+        runtime?.webExtensionController?.setTabActive(session, active)
+    }
+
     fun updateHttpsOnly(httpsOnly: Boolean) {
         runtime?.settings?.setAllowInsecureConnections(
             if (httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL
         )
+    }
+
+    fun updateAdGuardDns(enabled: Boolean) {
+        runtime?.settings?.apply {
+            setTrustedRecursiveResolverUri(ADGUARD_DOH_URI)
+            setTrustedRecursiveResolverMode(
+                if (enabled) GeckoRuntimeSettings.TRR_MODE_FIRST
+                else GeckoRuntimeSettings.TRR_MODE_OFF
+            )
+        }
+    }
+
+    fun setOnMediaShieldEventListener(listener: (JSONObject) -> Unit) {
+        mediaShieldEventListener = listener
+    }
+
+    fun syncMediaShieldPolicy(
+        pausedHosts: Set<String>,
+        antiNagUnlock: Boolean,
+        popupBlockStrict: Boolean
+    ) {
+        val payload = JSONObject().apply {
+            put("type", "SYNC_HOST_POLICY")
+            put("pausedHosts", JSONArray(pausedHosts.toList()))
+            put("antiNagUnlock", antiNagUnlock)
+            put("popupBlockStrict", popupBlockStrict)
+        }
+        pendingPolicyPayload = payload
+        postToMediaShield(payload)
+    }
+
+    fun sendVideoCommand(type: String, payload: JSONObject = JSONObject()) {
+        val msg = JSONObject(payload.toString()).apply {
+            put("type", type)
+        }
+        postToMediaShield(msg)
+    }
+
+    fun setUBlockSitePause(url: String, host: String, isPrivate: Boolean, paused: Boolean) {
+        val msg = JSONObject().apply {
+            put("type", "UBLOCK_SITE_PAUSE")
+            put("url", url)
+            put("host", host)
+            put("isPrivate", isPrivate)
+            put("paused", paused)
+        }
+        postToMediaShield(msg)
+    }
+
+    fun clearUBlockPrivatePauses() {
+        postToMediaShield(JSONObject().apply {
+            put("type", "UBLOCK_CLEAR_PRIVATE")
+        })
+    }
+
+    private fun postToMediaShield(json: JSONObject) {
+        try {
+            mediaShieldPort?.postMessage(json)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to post message to media_shield", e)
+        }
     }
 
     fun clearBrowsingData(): GeckoResult<Void>? {

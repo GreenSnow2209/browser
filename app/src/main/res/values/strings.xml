@@ -78,4 +78,38 @@
     <string name="settings_engine_startpage_full">Startpage (Mặc định — kết quả Google, không cần đăng nhập)</string>
     <string name="settings_engine_brave_full">Brave Search</string>
     <string name="settings_engine_google_full">Google Search</string>
+
+    <string name="settings_adblock_section">Chặn quảng cáo &amp; Bảo mật</string>
+    <string name="settings_adguard_dns">Chặn quảng cáo DNS (AdGuard DoH)</string>
+    <string name="settings_popup_strict">Chặn popup &amp; chuyển hướng ẩn</string>
+    <string name="settings_anti_nag">Tự gỡ khóa cuộn &amp; lớp phủ chống AdBlock</string>
+    <string name="settings_clean_share">Làm sạch tham số theo dõi khi chia sẻ link</string>
+
+    <string name="shield_blocked_summary">Đã chặn %1$d quảng cáo &amp; theo dõi trên trang này</string>
+    <string name="shield_site_pause">Tạm tắt Khiên cho trang này</string>
+    <string name="shield_site_paused_notice">Khiên đang tạm tắt cho %1$s</string>
+    <string name="shield_domains_title">Tên miền bị chặn gần đây</string>
+    <string name="shield_domains_empty">Chưa ghi nhận trình theo dõi nào bị chặn trên trang này.</string>
+
+    <string name="popup_blocked_prompt">Đã chặn một cửa sổ bật lên</string>
+    <string name="popup_blocked_open">Mở</string>
+
+    <string name="nav_home">Trang chủ</string>
+    <string name="home_quick_clean">Dọn nhanh</string>
+    <string name="home_frequent_title">Hay truy cập</string>
+    <string name="quick_clean_done">Đã dọn sạch cache &amp; dữ liệu duyệt web</string>
+
+    <string name="video_speed_title">Tốc độ phát</string>
+    <string name="video_speed_fmt">%1$sx</string>
+    <string name="video_fit">Vừa khung</string>
+    <string name="video_fill">Tràn màn</string>
+    <string name="video_rotate">Xoay</string>
+    <string name="video_lock">Khóa</string>
+    <string name="video_unlock_hint">Chạm đúp để mở khóa màn hình</string>
+    <string name="video_touch_locked">Đã khóa cảm ứng</string>
+    <string name="video_seek_back">-10s</string>
+    <string name="video_seek_fwd">+10s</string>
+    <string name="video_brightness_fmt">Độ sáng %1$d%%</string>
+    <string name="video_volume_fmt">Âm lượng %1$d%%</string>
+    <string name="video_exit_fullscreen">Thu nhỏ</string>
 </resources>

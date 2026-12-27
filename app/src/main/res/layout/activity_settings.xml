@@ -76,17 +76,53 @@
                 android:layout_marginVertical="16dp"
                 android:background="@color/brand_outline" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_adblock_section"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchAdGuardDns"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/settings_adguard_dns" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchPopupStrict"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/settings_popup_strict" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchAntiNag"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/settings_anti_nag" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchCleanShare"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/settings_clean_share" />
+
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchHttpsOnly"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
                 android:text="@string/settings_https_only" />
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/switchDesktopDefault"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:text="@string/settings_desktop_default" />
 
             <View

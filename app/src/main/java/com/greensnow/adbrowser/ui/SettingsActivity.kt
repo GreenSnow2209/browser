@@ -47,6 +47,29 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        binding.switchAdGuardDns.isChecked = prefs.adGuardDnsEnabled
+        binding.switchAdGuardDns.setOnCheckedChangeListener { _, checked ->
+            prefs.adGuardDnsEnabled = checked
+            GeckoEngine.updateAdGuardDns(checked)
+        }
+
+        binding.switchPopupStrict.isChecked = prefs.popupBlockStrict
+        binding.switchPopupStrict.setOnCheckedChangeListener { _, checked ->
+            prefs.popupBlockStrict = checked
+            syncPolicy()
+        }
+
+        binding.switchAntiNag.isChecked = prefs.antiNagUnlockEnabled
+        binding.switchAntiNag.setOnCheckedChangeListener { _, checked ->
+            prefs.antiNagUnlockEnabled = checked
+            syncPolicy()
+        }
+
+        binding.switchCleanShare.isChecked = prefs.cleanShareUrls
+        binding.switchCleanShare.setOnCheckedChangeListener { _, checked ->
+            prefs.cleanShareUrls = checked
+        }
+
         binding.switchHttpsOnly.isChecked = prefs.httpsOnly
         binding.switchHttpsOnly.setOnCheckedChangeListener { _, checked ->
             prefs.httpsOnly = checked
@@ -73,14 +96,26 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         binding.btnClearHistory.setOnClickListener {
-            db.clearHistory()
-            Snackbar.make(binding.root, R.string.history_cleared, Snackbar.LENGTH_SHORT).show()
+            lifecycleScope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    db.clearHistory()
+                }
+                Snackbar.make(binding.root, R.string.history_cleared, Snackbar.LENGTH_SHORT).show()
+            }
         }
 
         binding.btnClearCookies.setOnClickListener {
             GeckoEngine.clearBrowsingData()
             Snackbar.make(binding.root, R.string.settings_cookies_cleared, Snackbar.LENGTH_SHORT).show()
         }
+    }
+
+    private fun syncPolicy() {
+        GeckoEngine.syncMediaShieldPolicy(
+            pausedHosts = prefs.getWhitelistedHosts(),
+            antiNagUnlock = prefs.antiNagUnlockEnabled,
+            popupBlockStrict = prefs.popupBlockStrict
+        )
     }
 
     override fun onDestroy() {
