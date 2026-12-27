@@ -567,6 +567,8 @@ class MainActivity :
         openNewTabAndLoad(dashboardUrl, isPrivate = active.isPrivate)
     }
 
+    override fun onToggleSiteShieldPause(paused: Boolean) = Unit
+
     override fun onSelectTab(tabId: String) {
         tabManager.selectTab(tabId)
     }
