@@ -3,6 +3,7 @@ package com.greensnow.adbrowser.engine
 import android.content.Context
 import android.util.Log
 import com.greensnow.adbrowser.data.BrowserPrefs
+import com.greensnow.adbrowser.util.ProcessUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +63,9 @@ object GeckoEngine {
         synchronized(this) {
             runtime?.let { return it }
             val appContext = context.applicationContext
+            check(ProcessUtils.isMainProcess(appContext)) {
+                "GeckoEngine.init must only run in the main process"
+            }
             val prefs = BrowserPrefs(appContext)
 
             val contentBlockingSettings = ContentBlocking.Settings.Builder()
@@ -106,6 +110,9 @@ object GeckoEngine {
             runtimeSettings.setBaselineFingerprintingProtection(true)
 
             val created = GeckoRuntime.create(appContext, runtimeSettings)
+            created.delegate = GeckoRuntime.Delegate {
+                Log.w(TAG, "GeckoRuntime requested shutdown")
+            }
             runtime = created
             installExtensions(created, prefs)
             return created
@@ -135,15 +142,19 @@ object GeckoEngine {
         controller.ensureBuiltIn(UBLOCK_ASSET_URI, UBLOCK_ID).accept(
             { extension ->
                 if (extension == null) return@accept
-                controller.setAllowedInPrivateBrowsing(extension, true).accept(
-                    { updated ->
-                        publishUBlockMetadata(updated ?: extension)
-                    },
-                    { error ->
-                        publishUBlockMetadata(extension)
-                        Log.w(TAG, "Failed to set private browsing on uBlock Origin", error)
-                    }
-                )
+                if (extension.metaData.allowedInPrivateBrowsing) {
+                    publishUBlockMetadata(extension)
+                } else {
+                    controller.setAllowedInPrivateBrowsing(extension, true).accept(
+                        { updated ->
+                            publishUBlockMetadata(updated ?: extension)
+                        },
+                        { error ->
+                            publishUBlockMetadata(extension)
+                            Log.w(TAG, "Failed to set private browsing on uBlock Origin", error)
+                        }
+                    )
+                }
             },
             { error ->
                 Log.e(TAG, "Failed to initialize built-in uBlock Origin", error)
@@ -159,15 +170,19 @@ object GeckoEngine {
         controller.ensureBuiltIn(MEDIA_SHIELD_ASSET_URI, MEDIA_SHIELD_ID).accept(
             { extension ->
                 if (extension == null) return@accept
-                controller.setAllowedInPrivateBrowsing(extension, true).accept(
-                    { updated ->
-                        bindMediaShieldMessaging(updated ?: extension)
-                    },
-                    { error ->
-                        bindMediaShieldMessaging(extension)
-                        Log.w(TAG, "Failed to set private browsing on media_shield", error)
-                    }
-                )
+                bindMediaShieldMessaging(extension)
+                if (!extension.metaData.allowedInPrivateBrowsing) {
+                    controller.setAllowedInPrivateBrowsing(extension, true).accept(
+                        { updated ->
+                            if (updated != null && updated !== extension) {
+                                bindMediaShieldMessaging(updated)
+                            }
+                        },
+                        { error ->
+                            Log.w(TAG, "Failed to set private browsing on media_shield", error)
+                        }
+                    )
+                }
             },
             { error ->
                 Log.e(TAG, "Failed to initialize built-in media_shield", error)

@@ -98,6 +98,7 @@ class MainActivity :
     private var currentOrientationIsLandscape = false
     private var lastTrustedBlankUrl: String = ""
     private var lastTrustedBlankTimestamp: Long = 0L
+    private var lastRenderedIsHome: Boolean? = null
     private var pendingAndroidPermissionCallback: GeckoSession.PermissionDelegate.Callback? = null
 
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -415,9 +416,6 @@ class MainActivity :
         val active = tabManager.activeTabFlow.value
         val session = tabManager.getSession(active.id)
         session?.stop()
-        if (session != null) {
-            GeckoEngine.setTabActive(session, false)
-        }
         tabManager.updateTab(active.id) {
             it.copy(
                 url = UrlUtils.HOME_URL,
@@ -480,7 +478,6 @@ class MainActivity :
                 }
             }
         )
-        binding.homeView.rvHomeBookmarks.setHasFixedSize(true)
         binding.homeView.rvHomeBookmarks.layoutManager = LinearLayoutManager(this)
         binding.homeView.rvHomeBookmarks.adapter = homeBookmarksAdapter
 
@@ -509,11 +506,16 @@ class MainActivity :
 
     private fun refreshHomeData() {
         lifecycleScope.launch {
-            val (bookmarks, frequent) = withContext(Dispatchers.IO) {
-                val b = db.getAllBookmarks()
-                val f = db.getFrequentSites(6)
-                b to f
-            }
+            val loaded = withContext(Dispatchers.IO) {
+                try {
+                    val b = db.getAllBookmarks()
+                    val f = db.getFrequentSites(6)
+                    b to f
+                } catch (_: IllegalStateException) {
+                    null
+                }
+            } ?: return@launch
+            val (bookmarks, frequent) = loaded
             bookmarkedUrls.clear()
             bookmarks.forEach { bookmarkedUrls.add(it.url) }
 
@@ -921,9 +923,7 @@ class MainActivity :
                             ensureDelegatesAttached(tab.id, session)
                             binding.geckoView.setSession(session)
                             activeSessionBoundId = tab.id
-                        }
-                        if (session != null) {
-                            GeckoEngine.setTabActive(session, !UrlUtils.isInternalHome(tab.url))
+                            GeckoEngine.setTabActive(session, true)
                         }
                         renderActiveTab(tab)
                     }
@@ -936,9 +936,10 @@ class MainActivity :
         val isHome = UrlUtils.isInternalHome(tab.url)
         binding.homeView.root.visibility = if (isHome) View.VISIBLE else View.GONE
         binding.geckoView.visibility = if (isHome) View.INVISIBLE else View.VISIBLE
-        if (isHome) {
+        if (isHome && lastRenderedIsHome != true) {
             refreshHomeData()
         }
+        lastRenderedIsHome = isHome
 
         applyToolbarTheme(tab.isPrivate)
         applyImePrivacyFlag(tab.isPrivate)
@@ -1125,7 +1126,6 @@ class MainActivity :
         }
         if (UrlUtils.isInternalHome(url)) {
             session.stop()
-            GeckoEngine.setTabActive(session, false)
         } else {
             GeckoEngine.setTabActive(session, true)
             session.loadUri(url)
@@ -1547,6 +1547,22 @@ class MainActivity :
                     Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
                 }
             }
+
+            override fun onCrash(session: GeckoSession) {
+                tabManager.updateTab(tabId) { it.copy(isLoading = false, progress = 0) }
+                val tab = tabManager.tabsFlow.value.firstOrNull { it.id == tabId }
+                if (tab != null && tab.id == tabManager.activeTabFlow.value.id && !UrlUtils.isInternalHome(tab.url)) {
+                    session.reload()
+                }
+            }
+
+            override fun onKill(session: GeckoSession) {
+                tabManager.updateTab(tabId) { it.copy(isLoading = false, progress = 0) }
+                val tab = tabManager.tabsFlow.value.firstOrNull { it.id == tabId }
+                if (tab != null && tab.id == tabManager.activeTabFlow.value.id && !UrlUtils.isInternalHome(tab.url)) {
+                    session.reload()
+                }
+            }
         }
 
         session.historyDelegate = object : GeckoSession.HistoryDelegate {
@@ -1586,7 +1602,12 @@ class MainActivity :
                 permissions: Array<out String>?,
                 callback: GeckoSession.PermissionDelegate.Callback
             ) {
-                val reqs = permissions.orEmpty().filter {
+                val list = permissions.orEmpty()
+                if (Build.VERSION.SDK_INT < 36 && list.any { it == "android.permission.ACCESS_LOCAL_NETWORK" }) {
+                    callback.reject()
+                    return
+                }
+                val reqs = list.filter {
                     ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED
                 }
                 if (reqs.isEmpty()) {
@@ -1727,8 +1748,8 @@ class MainActivity :
         attachedTabIds.clear()
         uBlockActionAttachedIds.clear()
         tabManager.closeAll()
-        db.close()
         super.onDestroy()
+        db.close()
     }
 
     companion object {
