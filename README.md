@@ -14,12 +14,12 @@ Trình duyệt Android tối ưu cho **Xiaomi Redmi Note 10S (`arm64-v8a`)**, t�
 
 ## Cài đặt APK trên Xiaomi Redmi Note 10S
 
-1. Tải file `releases/adblock-browser-arm64-v8a.apk` về điện thoại (hoặc build mới bằng Gradle).
+1. Tải file [`releases/adblock-browser-arm64-v8a.apk`](releases/adblock-browser-arm64-v8a.apk) (hoặc bản phát hành từ GitHub Releases) về điện thoại.
 2. Mở file APK trên máy -> cho phép cài đặt từ nguồn không xác định nếu MIUI hỏi -> Cài đặt.
 
 ## Tự build từ mã nguồn
 
-Yêu cầu **JDK 17+** và **Android SDK** (`compileSdk 36`, `build-tools 35.0.0` / `36.0.0`).
+Yêu cầu **JDK 17+** và **Android SDK** (`compileSdk 37.2`, `build-tools 36.0.0`).
 
 ```bash
 # Chạy unit test & lint

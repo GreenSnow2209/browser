@@ -78,4 +78,14 @@ class TabManagerTest {
         assertEquals(1, manager.tabsFlow.value.size)
         assertEquals(normalTab.id, manager.activeTabFlow.value.id)
     }
+
+    @Test
+    fun `closeAll closes every open session and clears tabs`() {
+        val (manager, created) = createManager()
+        manager.openTab(url = "https://example.com", isPrivate = true, isDesktop = false, select = true)
+        manager.closeAll()
+
+        assertTrue(created.all { it.closed })
+        assertTrue(manager.tabsFlow.value.isEmpty())
+    }
 }

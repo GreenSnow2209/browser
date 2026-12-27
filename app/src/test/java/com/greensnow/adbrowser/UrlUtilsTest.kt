@@ -28,6 +28,8 @@ class UrlUtilsTest {
     fun `bare domain prepends https`() {
         assertEquals("https://vnexpress.net", UrlUtils.resolveInput("vnexpress.net", SearchEngine.STARTPAGE))
         assertEquals("https://example.com/path?a=1", UrlUtils.resolveInput("example.com/path?a=1", SearchEngine.STARTPAGE))
+        assertEquals("https://example.com?q=1", UrlUtils.resolveInput("example.com?q=1", SearchEngine.STARTPAGE))
+        assertEquals("https://example.com#top", UrlUtils.resolveInput("example.com#top", SearchEngine.STARTPAGE))
     }
 
     @Test

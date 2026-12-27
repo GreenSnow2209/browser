@@ -14,15 +14,17 @@ import com.greensnow.adbrowser.tabs.BrowserTab
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-class TabSwitcherBottomSheet(
-    private val tabsFlow: StateFlow<List<BrowserTab>>,
-    private val activeTabFlow: StateFlow<BrowserTab>,
-    private val onSelectTab: (String) -> Unit,
-    private val onCloseTab: (String) -> Unit,
-    private val onNewNormalTab: () -> Unit,
-    private val onNewIncognitoTab: () -> Unit,
-    private val onCloseAllIncognito: () -> Unit
-) : BottomSheetDialogFragment() {
+class TabSwitcherBottomSheet : BottomSheetDialogFragment() {
+
+    interface Listener {
+        val tabsFlow: StateFlow<List<BrowserTab>>
+        val activeTabFlow: StateFlow<BrowserTab>
+        fun onSelectTab(tabId: String)
+        fun onCloseTab(tabId: String)
+        fun onNewNormalTab()
+        fun onNewIncognitoTab()
+        fun onCloseAllIncognitoTabs()
+    }
 
     private var _binding: BottomSheetTabsBinding? = null
     private val binding get() = _binding!!
@@ -37,37 +39,59 @@ class TabSwitcherBottomSheet(
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        val listener = (parentFragment as? Listener) ?: (activity as? Listener)
+        if (listener == null) {
+            dismissAllowingStateLoss()
+            return
+        }
+
         val adapter = TabAdapter(
-            activeTabId = { activeTabFlow.value.id },
+            activeTabId = { listener.activeTabFlow.value.id },
             onSelect = { tab ->
-                onSelectTab(tab.id)
+                listener.onSelectTab(tab.id)
                 dismiss()
             },
-            onClose = { tab -> onCloseTab(tab.id) }
+            onClose = { tab -> listener.onCloseTab(tab.id) }
         )
 
         binding.rvTabs.layoutManager = LinearLayoutManager(requireContext())
         binding.rvTabs.adapter = adapter
 
         binding.btnNewNormalTab.setOnClickListener {
-            onNewNormalTab()
+            listener.onNewNormalTab()
             dismiss()
         }
         binding.btnNewIncognitoTab.setOnClickListener {
-            onNewIncognitoTab()
+            listener.onNewIncognitoTab()
             dismiss()
         }
         binding.btnCloseAllIncognito.setOnClickListener {
-            onCloseAllIncognito()
+            listener.onCloseAllIncognitoTabs()
             dismiss()
         }
 
+        var lastActiveId = listener.activeTabFlow.value.id
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                tabsFlow.collect { list ->
-                    adapter.submitList(list)
-                    val hasPrivate = list.any { it.isPrivate }
-                    binding.btnCloseAllIncognito.visibility = if (hasPrivate) View.VISIBLE else View.GONE
+                launch {
+                    listener.tabsFlow.collect { list ->
+                        adapter.submitList(list)
+                        val hasPrivate = list.any { it.isPrivate }
+                        binding.btnCloseAllIncognito.visibility = if (hasPrivate) View.VISIBLE else View.GONE
+                    }
+                }
+                launch {
+                    listener.activeTabFlow.collect { activeTab ->
+                        val newActiveId = activeTab.id
+                        if (newActiveId != lastActiveId) {
+                            val current = adapter.currentList
+                            val oldIdx = current.indexOfFirst { it.id == lastActiveId }
+                            val newIdx = current.indexOfFirst { it.id == newActiveId }
+                            lastActiveId = newActiveId
+                            if (oldIdx >= 0) adapter.notifyItemChanged(oldIdx)
+                            if (newIdx >= 0) adapter.notifyItemChanged(newIdx)
+                        }
+                    }
                 }
             }
         }

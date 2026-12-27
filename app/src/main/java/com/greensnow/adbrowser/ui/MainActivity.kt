@@ -4,10 +4,14 @@ import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -38,16 +42,19 @@ import com.greensnow.adbrowser.util.ExternalSchemeGuard
 import com.greensnow.adbrowser.util.UriAction
 import com.greensnow.adbrowser.util.UrlUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
-import org.mozilla.geckoview.SessionFinder
 import org.mozilla.geckoview.WebResponse
 
-class MainActivity : AppCompatActivity() {
+class MainActivity :
+    AppCompatActivity(),
+    ShieldBottomSheet.Listener,
+    TabSwitcherBottomSheet.Listener {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: BrowserPrefs
@@ -55,10 +62,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabManager: TabManager<GeckoSession>
     private lateinit var homeBookmarksAdapter: BookmarkHistoryAdapter
 
+    private val attachedTabIds = HashSet<String>()
     private var activeSessionBoundId: String? = null
     private var activeSearchEngineOverride: SearchEngine? = null
     private var isFullscreen = false
     private var pendingAndroidPermissionCallback: GeckoSession.PermissionDelegate.Callback? = null
+
+    override val tabsFlow: StateFlow<List<BrowserTab>>
+        get() = tabManager.tabsFlow
+
+    override val activeTabFlow: StateFlow<BrowserTab>
+        get() = tabManager.activeTabFlow
 
     private val openUrlLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -116,14 +130,7 @@ class MainActivity : AppCompatActivity() {
         if (intent?.action == Intent.ACTION_VIEW) {
             val uri = intent.dataString
             if (!uri.isNullOrBlank() && ExternalSchemeGuard.classifyUri(uri) == UriAction.ALLOW_IN_BROWSER) {
-                val tab = tabManager.openTab(
-                    url = uri,
-                    isPrivate = false,
-                    isDesktop = prefs.defaultDesktopMode,
-                    select = true
-                )
-                attachDelegates(tab.id, tabManager.getSession(tab.id)!!)
-                tabManager.getSession(tab.id)?.loadUri(uri)
+                openNewTabAndLoad(uri, isPrivate = false)
             }
         }
     }
@@ -131,50 +138,26 @@ class MainActivity : AppCompatActivity() {
     private fun setupInitialSession() {
         val initial = tabManager.activeTabFlow.value
         val session = tabManager.getSession(initial.id) ?: return
-        attachDelegates(initial.id, session)
+        ensureDelegatesAttached(initial.id, session)
+    }
+
+    private fun ensureDelegatesAttached(tabId: String, session: GeckoSession) {
+        if (attachedTabIds.add(tabId)) {
+            attachDelegates(tabId, session)
+        }
     }
 
     private fun setupToolbarAndOmnibox() {
         binding.btnShield.setOnClickListener {
             val active = tabManager.activeTabFlow.value
-            ShieldBottomSheet(
+            ShieldBottomSheet.newInstance(
                 isPrivate = active.isPrivate,
-                isDesktopMode = active.isDesktopMode,
-                onToggleDesktopMode = { enabled ->
-                    toggleDesktopModeForActiveTab(enabled)
-                },
-                onOpenUBlockDashboard = { dashboardUrl ->
-                    openNewTabAndLoad(dashboardUrl, isPrivate = active.isPrivate)
-                }
+                isDesktopMode = active.isDesktopMode
             ).show(supportFragmentManager, "shield_sheet")
         }
 
         binding.btnTabs.setOnClickListener {
-            TabSwitcherBottomSheet(
-                tabsFlow = tabManager.tabsFlow,
-                activeTabFlow = tabManager.activeTabFlow,
-                onSelectTab = { tabId -> tabManager.selectTab(tabId) },
-                onCloseTab = { tabId -> tabManager.closeTab(tabId) },
-                onNewNormalTab = {
-                    val created = tabManager.openTab(
-                        url = UrlUtils.HOME_URL,
-                        isPrivate = false,
-                        isDesktop = prefs.defaultDesktopMode,
-                        select = true
-                    )
-                    attachDelegates(created.id, tabManager.getSession(created.id)!!)
-                },
-                onNewIncognitoTab = {
-                    val created = tabManager.openTab(
-                        url = UrlUtils.HOME_URL,
-                        isPrivate = true,
-                        isDesktop = prefs.defaultDesktopMode,
-                        select = true
-                    )
-                    attachDelegates(created.id, tabManager.getSession(created.id)!!)
-                },
-                onCloseAllIncognito = { tabManager.closeAllPrivateTabs() }
-            ).show(supportFragmentManager, "tab_switcher")
+            TabSwitcherBottomSheet().show(supportFragmentManager, "tab_switcher")
         }
 
         binding.btnMenu.setOnClickListener { showOverflowMenu(it) }
@@ -189,7 +172,9 @@ class MainActivity : AppCompatActivity() {
             binding.btnClearUrl.visibility =
                 if (hasFocus && !binding.etUrl.text.isNullOrEmpty()) View.VISIBLE else View.GONE
             if (hasFocus) {
-                syncEngineChips(activeSearchEngineOverride ?: prefs.defaultSearchEngine)
+                val selectedEngine = activeSearchEngineOverride ?: prefs.defaultSearchEngine
+                syncEngineChips(selectedEngine)
+                binding.etUrl.hint = getString(R.string.home_search_hint, selectedEngine.displayName)
                 val currentUrl = tabManager.activeTabFlow.value.url
                 if (UrlUtils.isInternalHome(currentUrl)) {
                     binding.etUrl.setText("")
@@ -199,6 +184,7 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 activeSearchEngineOverride = null
+                binding.etUrl.setHint(R.string.search_hint)
                 renderUrlDisplay(tabManager.activeTabFlow.value)
             }
         }
@@ -213,8 +199,16 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) = Unit
         })
 
-        binding.etUrl.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
+        binding.etUrl.setOnEditorActionListener { _, actionId, event ->
+            val isSubmitAction = actionId == EditorInfo.IME_ACTION_GO ||
+                actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                actionId == EditorInfo.IME_ACTION_SEND ||
+                actionId == EditorInfo.IME_ACTION_NEXT ||
+                (actionId == EditorInfo.IME_NULL &&
+                    event?.keyCode == KeyEvent.KEYCODE_ENTER &&
+                    event.action == KeyEvent.ACTION_DOWN)
+            if (isSubmitAction) {
                 submitOmnibox()
                 true
             } else {
@@ -222,10 +216,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.chipStartpage.setOnClickListener { activeSearchEngineOverride = SearchEngine.STARTPAGE }
-        binding.chipDuckDuckGo.setOnClickListener { activeSearchEngineOverride = SearchEngine.DUCKDUCKGO }
-        binding.chipBrave.setOnClickListener { activeSearchEngineOverride = SearchEngine.BRAVE }
-        binding.chipGoogle.setOnClickListener { activeSearchEngineOverride = SearchEngine.GOOGLE }
+        binding.chipStartpage.setOnClickListener { selectOverrideEngine(SearchEngine.STARTPAGE) }
+        binding.chipDuckDuckGo.setOnClickListener { selectOverrideEngine(SearchEngine.DUCKDUCKGO) }
+        binding.chipBrave.setOnClickListener { selectOverrideEngine(SearchEngine.BRAVE) }
+        binding.chipGoogle.setOnClickListener { selectOverrideEngine(SearchEngine.GOOGLE) }
+    }
+
+    private fun selectOverrideEngine(engine: SearchEngine) {
+        activeSearchEngineOverride = engine
+        if (binding.etUrl.hasFocus()) {
+            binding.etUrl.hint = getString(R.string.home_search_hint, engine.displayName)
+        }
     }
 
     private fun syncEngineChips(engine: SearchEngine) {
@@ -264,13 +265,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.homeView.btnHomeNewIncognito.setOnClickListener {
-            val created = tabManager.openTab(
-                url = UrlUtils.HOME_URL,
-                isPrivate = true,
-                isDesktop = prefs.defaultDesktopMode,
-                select = true
-            )
-            attachDelegates(created.id, tabManager.getSession(created.id)!!)
+            onNewIncognitoTab()
         }
 
         updateSearchHint()
@@ -293,13 +288,18 @@ class MainActivity : AppCompatActivity() {
         binding.btnFindClose.setOnClickListener {
             binding.findBar.visibility = View.GONE
             binding.etFindQuery.setText("")
-            binding.tvFindCount.text = "0/0"
+            binding.tvFindCount.text = getString(R.string.find_count_fmt, 0, 0)
             tabManager.getSession(tabManager.activeTabFlow.value.id)?.finder?.clear()
             hideKeyboard()
         }
 
-        binding.etFindQuery.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+        binding.etFindQuery.setOnEditorActionListener { _, actionId, event ->
+            val isSearchAction = actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                (actionId == EditorInfo.IME_NULL &&
+                    event?.keyCode == KeyEvent.KEYCODE_ENTER &&
+                    event.action == KeyEvent.ACTION_DOWN)
+            if (isSearchAction) {
                 runFind(0)
                 true
             } else {
@@ -354,8 +354,16 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 if (!UrlUtils.isInternalHome(active.url)) {
+                    session?.stop()
+                    session?.setActive(false)
                     tabManager.updateTab(active.id) {
-                        it.copy(url = UrlUtils.HOME_URL, title = "", progress = 0, isLoading = false)
+                        it.copy(
+                            url = UrlUtils.HOME_URL,
+                            title = "",
+                            progress = 0,
+                            isLoading = false,
+                            isSecure = false
+                        )
                     }
                     return
                 }
@@ -373,18 +381,25 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
+                    GeckoEngine.uBlockReady.collect { ready ->
+                        val tintRes = if (ready) R.color.shield_active else R.color.shield_warning
+                        binding.btnShield.setColorFilter(ContextCompat.getColor(this@MainActivity, tintRes))
+                    }
+                }
+                launch {
                     tabManager.tabsFlow.collect { list ->
-                        binding.tvTabCount.text = list.size.toString()
+                        binding.tvTabCount.text = getString(R.string.tab_count_fmt, list.size)
                     }
                 }
                 launch {
                     tabManager.activeTabFlow.collect { tab ->
                         val session = tabManager.getSession(tab.id)
                         if (session != null && activeSessionBoundId != tab.id) {
-                            attachDelegates(tab.id, session)
+                            ensureDelegatesAttached(tab.id, session)
                             binding.geckoView.setSession(session)
                             activeSessionBoundId = tab.id
                         }
+                        session?.setActive(!UrlUtils.isInternalHome(tab.url))
                         renderActiveTab(tab)
                     }
                 }
@@ -400,15 +415,8 @@ class MainActivity : AppCompatActivity() {
             refreshHomeBookmarks()
         }
 
-        val toolbarBg = if (tab.isPrivate) {
-            ContextCompat.getColor(this, R.color.incognito_bg)
-        } else {
-            val typedArray = obtainStyledAttributes(intArrayOf(com.google.android.material.R.attr.colorSurface))
-            val color = typedArray.getColor(0, ContextCompat.getColor(this, R.color.brand_surface))
-            typedArray.recycle()
-            color
-        }
-        binding.toolbarContainer.setBackgroundColor(toolbarBg)
+        applyToolbarTheme(tab.isPrivate)
+        applyImePrivacyFlag(tab.isPrivate)
 
         if (!binding.etUrl.hasFocus()) {
             renderUrlDisplay(tab)
@@ -426,6 +434,88 @@ class MainActivity : AppCompatActivity() {
         binding.progressBar.progress = tab.progress
     }
 
+    private fun applyToolbarTheme(isPrivate: Boolean) {
+        val onSurface = resolveThemeColor(com.google.android.material.R.attr.colorOnSurface, R.color.brand_on_surface)
+        val onSurfaceVariant = resolveThemeColor(com.google.android.material.R.attr.colorOnSurfaceVariant, R.color.brand_on_surface)
+        val surface = resolveThemeColor(com.google.android.material.R.attr.colorSurface, R.color.brand_surface)
+
+        if (isPrivate) {
+            val incognitoBg = ContextCompat.getColor(this, R.color.incognito_bg)
+            val incognitoSurface = ContextCompat.getColor(this, R.color.incognito_surface)
+            val incognitoAccent = ContextCompat.getColor(this, R.color.incognito_accent)
+            val white = Color.WHITE
+            val hintLavender = Color.parseColor("#D8B4FE")
+
+            binding.toolbarContainer.setBackgroundColor(incognitoBg)
+            binding.etUrl.setTextColor(white)
+            binding.etUrl.setHintTextColor(hintLavender)
+            binding.ivSecurityIcon.setColorFilter(incognitoAccent)
+            binding.btnClearUrl.setColorFilter(white)
+            binding.btnMenu.setColorFilter(white)
+            binding.tvTabCount.setTextColor(white)
+            binding.tvTabCount.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 6f * resources.displayMetrics.density
+                setStroke((1.5f * resources.displayMetrics.density).toInt(), white)
+            }
+            binding.urlBarBox.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 20f * resources.displayMetrics.density
+                setColor(incognitoSurface)
+            }
+            binding.etFindQuery.setTextColor(white)
+            binding.etFindQuery.setHintTextColor(hintLavender)
+            binding.tvFindCount.setTextColor(hintLavender)
+            binding.btnFindPrev.setColorFilter(white)
+            binding.btnFindNext.setColorFilter(white)
+            binding.btnFindClose.setColorFilter(white)
+        } else {
+            binding.toolbarContainer.setBackgroundColor(surface)
+            binding.etUrl.setTextColor(onSurface)
+            binding.etUrl.setHintTextColor(onSurfaceVariant)
+            binding.ivSecurityIcon.setColorFilter(onSurfaceVariant)
+            binding.btnClearUrl.setColorFilter(onSurfaceVariant)
+            binding.btnMenu.setColorFilter(onSurface)
+            binding.tvTabCount.setTextColor(onSurface)
+            binding.tvTabCount.setBackgroundResource(R.drawable.bg_tab_counter)
+            binding.urlBarBox.setBackgroundResource(R.drawable.bg_url_bar)
+            binding.etFindQuery.setTextColor(onSurface)
+            binding.etFindQuery.setHintTextColor(onSurfaceVariant)
+            binding.tvFindCount.setTextColor(onSurfaceVariant)
+            binding.btnFindPrev.setColorFilter(onSurface)
+            binding.btnFindNext.setColorFilter(onSurface)
+            binding.btnFindClose.setColorFilter(onSurface)
+        }
+    }
+
+    private fun applyImePrivacyFlag(isPrivate: Boolean) {
+        val noLearn = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        val targetUrlIme = if (isPrivate) {
+            EditorInfo.IME_ACTION_GO or noLearn
+        } else {
+            EditorInfo.IME_ACTION_GO
+        }
+        if (binding.etUrl.imeOptions != targetUrlIme) {
+            binding.etUrl.imeOptions = targetUrlIme
+        }
+
+        val targetFindIme = if (isPrivate) {
+            EditorInfo.IME_ACTION_SEARCH or noLearn
+        } else {
+            EditorInfo.IME_ACTION_SEARCH
+        }
+        if (binding.etFindQuery.imeOptions != targetFindIme) {
+            binding.etFindQuery.imeOptions = targetFindIme
+        }
+    }
+
+    private fun resolveThemeColor(attrRes: Int, fallbackColorRes: Int): Int {
+        val typedArray = obtainStyledAttributes(intArrayOf(attrRes))
+        val color = typedArray.getColor(0, ContextCompat.getColor(this, fallbackColorRes))
+        typedArray.recycle()
+        return color
+    }
+
     private fun renderUrlDisplay(tab: BrowserTab) {
         if (UrlUtils.isInternalHome(tab.url)) {
             binding.etUrl.setText("")
@@ -437,8 +527,18 @@ class MainActivity : AppCompatActivity() {
     private fun loadInCurrentTab(url: String) {
         val active = tabManager.activeTabFlow.value
         val session = tabManager.getSession(active.id) ?: return
-        tabManager.updateTab(active.id) { it.copy(url = url) }
-        if (!UrlUtils.isInternalHome(url)) {
+        tabManager.updateTab(active.id) {
+            it.copy(
+                url = url,
+                title = if (UrlUtils.isInternalHome(url)) "" else it.title,
+                isSecure = if (UrlUtils.isInternalHome(url)) false else it.isSecure
+            )
+        }
+        if (UrlUtils.isInternalHome(url)) {
+            session.stop()
+            session.setActive(false)
+        } else {
+            session.setActive(true)
             session.loadUri(url)
         }
     }
@@ -451,10 +551,44 @@ class MainActivity : AppCompatActivity() {
             select = true
         )
         val session = tabManager.getSession(created.id) ?: return
-        attachDelegates(created.id, session)
+        ensureDelegatesAttached(created.id, session)
         if (!UrlUtils.isInternalHome(url)) {
+            session.setActive(true)
             session.loadUri(url)
         }
+    }
+
+    override fun onToggleDesktopMode(enabled: Boolean) {
+        toggleDesktopModeForActiveTab(enabled)
+    }
+
+    override fun onOpenUBlockDashboard(dashboardUrl: String) {
+        val active = tabManager.activeTabFlow.value
+        openNewTabAndLoad(dashboardUrl, isPrivate = active.isPrivate)
+    }
+
+    override fun onSelectTab(tabId: String) {
+        tabManager.selectTab(tabId)
+    }
+
+    override fun onCloseTab(tabId: String) {
+        attachedTabIds.remove(tabId)
+        tabManager.closeTab(tabId)
+    }
+
+    override fun onNewNormalTab() {
+        openNewTabAndLoad(UrlUtils.HOME_URL, isPrivate = false)
+    }
+
+    override fun onNewIncognitoTab() {
+        openNewTabAndLoad(UrlUtils.HOME_URL, isPrivate = true)
+    }
+
+    override fun onCloseAllIncognitoTabs() {
+        tabManager.tabsFlow.value
+            .filter { it.isPrivate }
+            .forEach { attachedTabIds.remove(it.id) }
+        tabManager.closeAllPrivateTabs()
     }
 
     private fun toggleDesktopModeForActiveTab(enabled: Boolean) {
@@ -477,11 +611,16 @@ class MainActivity : AppCompatActivity() {
 
         val popup = PopupMenu(this, anchor)
         popup.menuInflater.inflate(R.menu.menu_browser, popup.menu)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            popup.setForceShowIcon(true)
+        }
+        popup.menu.findItem(R.id.action_back).isEnabled = !isHome && active.canGoBack
         popup.menu.findItem(R.id.action_forward).isEnabled = active.canGoForward
         popup.menu.findItem(R.id.action_reload).isEnabled = !isHome
         popup.menu.findItem(R.id.action_bookmark_toggle).apply {
             isEnabled = !isHome
             setTitle(if (bookmarked) R.string.menu_bookmark_remove else R.string.menu_bookmark_add)
+            setIcon(if (bookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark_border)
         }
         popup.menu.findItem(R.id.action_desktop_site).isChecked = active.isDesktopMode
         popup.menu.findItem(R.id.action_find_in_page).isEnabled = !isHome
@@ -489,6 +628,10 @@ class MainActivity : AppCompatActivity() {
 
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                R.id.action_back -> {
+                    session?.goBack()
+                    true
+                }
                 R.id.action_forward -> {
                     session?.goForward()
                     true
@@ -498,11 +641,11 @@ class MainActivity : AppCompatActivity() {
                     true
                 }
                 R.id.action_new_tab -> {
-                    openNewTabAndLoad(UrlUtils.HOME_URL, isPrivate = false)
+                    onNewNormalTab()
                     true
                 }
                 R.id.action_new_incognito -> {
-                    openNewTabAndLoad(UrlUtils.HOME_URL, isPrivate = true)
+                    onNewIncognitoTab()
                     true
                 }
                 R.id.action_bookmark_toggle -> {
@@ -567,8 +710,18 @@ class MainActivity : AppCompatActivity() {
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean
             ) {
-                if (!url.isNullOrBlank()) {
-                    tabManager.updateTab(tabId) { it.copy(url = url) }
+                if (url.isNullOrBlank()) return
+                tabManager.updateTab(tabId) { current ->
+                    if (url.equals("about:blank", ignoreCase = true) && UrlUtils.isInternalHome(current.url)) {
+                        current
+                    } else {
+                        val baseChanged = current.url.substringBefore('#') != url.substringBefore('#')
+                        current.copy(
+                            url = url,
+                            title = if (baseChanged) "" else current.title,
+                            isSecure = if (baseChanged) false else current.isSecure
+                        )
+                    }
                 }
             }
 
@@ -604,16 +757,30 @@ class MainActivity : AppCompatActivity() {
                 session: GeckoSession,
                 uri: String
             ): GeckoResult<GeckoSession> {
+                when (ExternalSchemeGuard.classifyUri(uri)) {
+                    UriAction.BLOCK_SILENT -> {
+                        if (uri.isNotBlank()) {
+                            return GeckoResult.fromValue(null)
+                        }
+                    }
+                    UriAction.PROMPT_EXTERNAL_APP -> {
+                        runOnUiThread { promptOpenExternalApp(uri) }
+                        return GeckoResult.fromValue(null)
+                    }
+                    UriAction.ALLOW_IN_BROWSER -> Unit
+                }
+
                 val parent = tabManager.tabsFlow.value.firstOrNull { it.id == tabId }
                 val isPrivate = parent?.isPrivate ?: false
+                val targetUrl = if (uri.isBlank()) "about:blank" else uri
                 val newTab = tabManager.openTab(
-                    url = uri,
+                    url = targetUrl,
                     isPrivate = isPrivate,
                     isDesktop = prefs.defaultDesktopMode,
                     select = true
                 )
                 val childSession = tabManager.getSession(newTab.id)!!
-                attachDelegates(newTab.id, childSession)
+                ensureDelegatesAttached(newTab.id, childSession)
                 return GeckoResult.fromValue(childSession)
             }
         }
@@ -643,8 +810,16 @@ class MainActivity : AppCompatActivity() {
 
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
-                if (!title.isNullOrBlank()) {
-                    tabManager.updateTab(tabId) { it.copy(title = title) }
+                if (title.isNullOrBlank()) return
+                tabManager.updateTab(tabId) { it.copy(title = title) }
+                val tab = tabManager.tabsFlow.value.firstOrNull { it.id == tabId } ?: return
+                if (!tab.isPrivate && !UrlUtils.isInternalHome(tab.url)) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        try {
+                            db.updateLatestHistoryTitle(tab.url, title, isPrivate = false)
+                        } catch (_: IllegalStateException) {
+                        }
+                    }
                 }
             }
 
@@ -653,6 +828,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onCloseRequest(session: GeckoSession) {
+                attachedTabIds.remove(tabId)
                 tabManager.closeTab(tabId)
             }
 
@@ -685,7 +861,17 @@ class MainActivity : AppCompatActivity() {
                 val isTopLevel = (flags and GeckoSession.HistoryDelegate.VISIT_TOP_LEVEL) != 0
                 val isError = (flags and GeckoSession.HistoryDelegate.VISIT_UNRECOVERABLE_ERROR) != 0
                 if (isTopLevel && !isError) {
-                    db.recordHistory(tab.title, url, isPrivate = false)
+                    val currentTitle = if (tab.url.substringBefore('#') == url.substringBefore('#')) {
+                        tab.title
+                    } else {
+                        ""
+                    }
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        try {
+                            db.recordHistory(currentTitle, url, isPrivate = false)
+                        } catch (_: IllegalStateException) {
+                        }
+                    }
                     return GeckoResult.fromValue(true)
                 }
                 return GeckoResult.fromValue(false)
@@ -704,6 +890,7 @@ class MainActivity : AppCompatActivity() {
                 if (reqs.isEmpty()) {
                     callback.grant()
                 } else {
+                    pendingAndroidPermissionCallback?.reject()
                     pendingAndroidPermissionCallback = callback
                     androidPermissionLauncher.launch(reqs.toTypedArray())
                 }
@@ -791,6 +978,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        attachedTabIds.clear()
+        tabManager.closeAll()
         db.close()
         super.onDestroy()
     }

@@ -111,6 +111,29 @@ class BrowserDatabase(context: Context) :
         writableDatabase.insert("history", null, values)
     }
 
+    fun updateLatestHistoryTitle(url: String, title: String, isPrivate: Boolean) {
+        if (isPrivate) return
+        val cleanUrl = url.trim()
+        val cleanTitle = title.trim()
+        if (cleanUrl.isEmpty() || cleanTitle.isEmpty()) return
+        if (cleanUrl.startsWith("about:", ignoreCase = true) ||
+            cleanUrl.startsWith("moz-extension:", ignoreCase = true)
+        ) {
+            return
+        }
+        val latestId = readableDatabase.rawQuery(
+            "SELECT id FROM history WHERE url = ? ORDER BY visited_at DESC, id DESC LIMIT 1",
+            arrayOf(cleanUrl)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else null
+        } ?: return
+
+        val values = ContentValues().apply {
+            put("title", cleanTitle)
+        }
+        writableDatabase.update("history", values, "id = ?", arrayOf(latestId.toString()))
+    }
+
     fun getHistory(query: String = ""): List<HistoryItem> {
         val trimmed = query.trim()
         val sql: String

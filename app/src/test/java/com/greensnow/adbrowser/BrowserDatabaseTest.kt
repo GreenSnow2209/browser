@@ -71,4 +71,14 @@ class BrowserDatabaseTest {
         db.clearHistory()
         assertTrue(db.getHistory().isEmpty())
     }
+
+    @Test
+    fun `updateLatestHistoryTitle updates non-private visit and ignores private mode`() {
+        db.recordHistory("", "https://example.com/article", isPrivate = false)
+        db.updateLatestHistoryTitle("https://example.com/article", "Real Article Title", isPrivate = true)
+        assertEquals("https://example.com/article", db.getHistory().first().title)
+
+        db.updateLatestHistoryTitle("https://example.com/article", "Real Article Title", isPrivate = false)
+        assertEquals("Real Article Title", db.getHistory().first().title)
+    }
 }

@@ -49,25 +49,25 @@
                     android:id="@+id/rbStartpage"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Startpage (Mặc định — kết quả Google, không cần đăng nhập)" />
+                    android:text="@string/settings_engine_startpage_full" />
 
                 <RadioButton
                     android:id="@+id/rbDuckDuckGo"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="DuckDuckGo" />
+                    android:text="@string/engine_duckduckgo" />
 
                 <RadioButton
                     android:id="@+id/rbBrave"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Brave Search" />
+                    android:text="@string/settings_engine_brave_full" />
 
                 <RadioButton
                     android:id="@+id/rbGoogle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Google Search" />
+                    android:text="@string/settings_engine_google_full" />
             </RadioGroup>
 
             <View

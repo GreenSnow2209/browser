@@ -10,9 +10,9 @@ object UrlUtils {
 
     private val SCHEME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://.*")
     private val SPECIAL_SCHEME_REGEX = Regex("^(about|moz-extension|data|blob):.*", RegexOption.IGNORE_CASE)
-    private val IPV4_HOST_REGEX = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d{1,5})?(/.*)?$")
-    private val LOCALHOST_REGEX = Regex("^localhost(:\\d{1,5})?(/.*)?$", RegexOption.IGNORE_CASE)
-    private val DOMAIN_REGEX = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(:\\d{1,5})?(/.*)?$")
+    private val IPV4_HOST_REGEX = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(:\\d{1,5})?([/?#].*)?$")
+    private val LOCALHOST_REGEX = Regex("^localhost(:\\d{1,5})?([/?#].*)?$", RegexOption.IGNORE_CASE)
+    private val DOMAIN_REGEX = Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(:\\d{1,5})?([/?#].*)?$")
 
     fun isInternalHome(url: String?): Boolean {
         return url.isNullOrBlank() || url.equals(HOME_URL, ignoreCase = true)

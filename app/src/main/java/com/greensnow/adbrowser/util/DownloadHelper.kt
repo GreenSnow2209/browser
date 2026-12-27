@@ -11,9 +11,12 @@ import android.webkit.MimeTypeMap
 import org.mozilla.geckoview.WebResponse
 import java.io.File
 import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 object DownloadHelper {
-    private val FILENAME_REGEX = Regex("""filename\*?=(?:UTF-8''|")?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
+    private val EXT_FILENAME_REGEX = Regex("""filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n"]+)""", RegexOption.IGNORE_CASE)
+    private val FILENAME_REGEX = Regex("""filename\s*=\s*"?([^";\r\n]+)"?""", RegexOption.IGNORE_CASE)
 
     fun supportsSystemDownloadManager(uri: String?): Boolean {
         val lower = uri?.trim()?.lowercase().orEmpty()
@@ -51,6 +54,16 @@ object DownloadHelper {
         mimeType: String?
     ): String {
         if (!contentDisposition.isNullOrBlank()) {
+            val extMatch = EXT_FILENAME_REGEX.find(contentDisposition)
+            val extRaw = extMatch?.groupValues?.getOrNull(1)?.trim()?.trim('"')
+            if (!extRaw.isNullOrBlank()) {
+                val decoded = try {
+                    URLDecoder.decode(extRaw, StandardCharsets.UTF_8.name())
+                } catch (_: Exception) {
+                    extRaw
+                }
+                return sanitizeFileName(decoded)
+            }
             val match = FILENAME_REGEX.find(contentDisposition)
             val raw = match?.groupValues?.getOrNull(1)?.trim()?.trim('"')
             if (!raw.isNullOrBlank()) {
@@ -75,7 +88,12 @@ object DownloadHelper {
     }
 
     private fun sanitizeFileName(name: String): String {
-        return name.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "download" }
+        return name
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .replace("..", "_")
+            .trimStart('.')
+            .trim()
+            .ifBlank { "download" }
     }
 
     fun enqueueOrSave(context: Context, response: WebResponse): String? {
@@ -87,16 +105,21 @@ object DownloadHelper {
         val contentType = headers.entries.firstOrNull {
             it.key.equals("Content-Type", ignoreCase = true)
         }?.value
+        val cleanMime = contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() }
         val fileName = resolveFileName(uri, contentDisposition, contentType)
 
         if (supportsSystemDownloadManager(uri)) {
+            try {
+                response.body?.close()
+            } catch (_: Exception) {
+            }
             val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             val request = DownloadManager.Request(Uri.parse(uri)).apply {
                 setTitle(fileName)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                if (!contentType.isNullOrBlank()) {
-                    setMimeType(contentType.substringBefore(';').trim())
+                if (cleanMime != null) {
+                    setMimeType(cleanMime)
                 }
             }
             dm.enqueue(request)
@@ -108,7 +131,7 @@ object DownloadHelper {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-                    put(MediaStore.Downloads.MIME_TYPE, contentType ?: "application/octet-stream")
+                    put(MediaStore.Downloads.MIME_TYPE, cleanMime ?: "application/octet-stream")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver

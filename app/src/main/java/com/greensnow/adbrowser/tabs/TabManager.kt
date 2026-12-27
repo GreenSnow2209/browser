@@ -69,8 +69,9 @@ class TabManager<S>(
             }
         }
         _tabsFlow.value = updatedList
-        if (_activeTabFlow.value.id == tabId && updatedTab != null) {
-            _activeTabFlow.value = updatedTab!!
+        val finalTab = updatedTab
+        if (_activeTabFlow.value.id == tabId && finalTab != null) {
+            _activeTabFlow.value = finalTab
         }
     }
 
@@ -117,5 +118,11 @@ class TabManager<S>(
         if (_activeTabFlow.value.isPrivate) {
             _activeTabFlow.value = remaining.last()
         }
+    }
+
+    fun closeAll() {
+        sessions.values.forEach(sessionCloser)
+        sessions.clear()
+        _tabsFlow.value = emptyList()
     }
 }

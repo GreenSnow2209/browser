@@ -20,6 +20,7 @@
         android:layout_marginBottom="8dp"
         android:background="@drawable/bg_url_bar"
         android:hint="@string/history_search_hint"
+        android:importantForAutofill="no"
         android:inputType="text"
         android:maxLines="1"
         android:paddingHorizontal="14dp"

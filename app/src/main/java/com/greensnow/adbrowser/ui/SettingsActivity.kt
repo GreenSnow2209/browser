@@ -3,6 +3,9 @@ package com.greensnow.adbrowser.ui
 import android.content.Intent
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.snackbar.Snackbar
 import com.greensnow.adbrowser.R
 import com.greensnow.adbrowser.data.BrowserDatabase
@@ -10,6 +13,7 @@ import com.greensnow.adbrowser.data.BrowserPrefs
 import com.greensnow.adbrowser.databinding.ActivitySettingsBinding
 import com.greensnow.adbrowser.engine.GeckoEngine
 import com.greensnow.adbrowser.model.SearchEngine
+import kotlinx.coroutines.launch
 
 class SettingsActivity : AppCompatActivity() {
 
@@ -54,12 +58,18 @@ class SettingsActivity : AppCompatActivity() {
             prefs.defaultDesktopMode = checked
         }
 
-        val uBlockUrl = GeckoEngine.uBlockDashboardUrl.value
-        binding.btnOpenUBlockSettings.isEnabled = !uBlockUrl.isNullOrBlank()
         binding.btnOpenUBlockSettings.setOnClickListener {
             val url = GeckoEngine.uBlockDashboardUrl.value ?: return@setOnClickListener
             setResult(RESULT_OK, Intent().putExtra(BookmarksActivity.EXTRA_SELECTED_URL, url))
             finish()
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                GeckoEngine.uBlockDashboardUrl.collect { uBlockUrl ->
+                    binding.btnOpenUBlockSettings.isEnabled = !uBlockUrl.isNullOrBlank()
+                }
+            }
         }
 
         binding.btnClearHistory.setOnClickListener {

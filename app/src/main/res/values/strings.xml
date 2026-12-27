@@ -67,4 +67,15 @@
     <string name="settings_clear_history">Xóa toàn bộ lịch sử duyệt web</string>
     <string name="settings_clear_cookies">Xóa cookie &amp; dữ liệu trang web</string>
     <string name="settings_cookies_cleared">Đã xóa dữ liệu duyệt web</string>
+
+    <string name="tab_count_default">1</string>
+    <string name="tab_count_fmt">%1$d</string>
+    <string name="find_count_default">0/0</string>
+    <string name="engine_startpage">Startpage</string>
+    <string name="engine_duckduckgo">DuckDuckGo</string>
+    <string name="engine_brave">Brave</string>
+    <string name="engine_google">Google</string>
+    <string name="settings_engine_startpage_full">Startpage (Mặc định — kết quả Google, không cần đăng nhập)</string>
+    <string name="settings_engine_brave_full">Brave Search</string>
+    <string name="settings_engine_google_full">Google Search</string>
 </resources>

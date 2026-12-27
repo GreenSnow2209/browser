@@ -64,6 +64,7 @@
                     android:background="@null"
                     android:hint="@string/search_hint"
                     android:imeOptions="actionGo"
+                    android:importantForAutofill="no"
                     android:inputType="textUri"
                     android:maxLines="1"
                     android:selectAllOnFocus="true"
@@ -100,7 +101,7 @@
                     android:layout_gravity="center"
                     android:background="@drawable/bg_tab_counter"
                     android:gravity="center"
-                    android:text="1"
+                    android:text="@string/tab_count_default"
                     android:textColor="?attr/colorOnSurface"
                     android:textSize="11sp"
                     android:textStyle="bold" />
@@ -139,28 +140,28 @@
                     style="@style/Widget.Material3.Chip.Filter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Startpage" />
+                    android:text="@string/engine_startpage" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipDuckDuckGo"
                     style="@style/Widget.Material3.Chip.Filter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="DuckDuckGo" />
+                    android:text="@string/engine_duckduckgo" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipBrave"
                     style="@style/Widget.Material3.Chip.Filter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Brave" />
+                    android:text="@string/engine_brave" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/chipGoogle"
                     style="@style/Widget.Material3.Chip.Filter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Google" />
+                    android:text="@string/engine_google" />
             </com.google.android.material.chip.ChipGroup>
         </HorizontalScrollView>
 
@@ -182,6 +183,7 @@
                 android:background="@null"
                 android:hint="@string/find_hint"
                 android:imeOptions="actionSearch"
+                android:importantForAutofill="no"
                 android:inputType="text"
                 android:maxLines="1"
                 android:textSize="14sp" />
@@ -191,7 +193,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="8dp"
-                android:text="0/0"
+                android:text="@string/find_count_default"
                 android:textSize="12sp" />
 
             <ImageButton
