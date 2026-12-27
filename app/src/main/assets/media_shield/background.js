@@ -6,6 +6,7 @@ const NATIVE_APP = 'media_shield';
 let nativePort = null;
 let currentPolicy = {
     pausedHosts: [],
+    privatePausedHosts: [],
     antiNagUnlock: true,
     popupBlockStrict: true
 };
@@ -79,6 +80,7 @@ function handleNativeMessage(msg) {
     case 'SYNC_HOST_POLICY':
         currentPolicy = {
             pausedHosts: Array.isArray(msg.pausedHosts) ? msg.pausedHosts : [],
+            privatePausedHosts: Array.isArray(msg.privatePausedHosts) ? msg.privatePausedHosts : [],
             antiNagUnlock: msg.antiNagUnlock !== false,
             popupBlockStrict: msg.popupBlockStrict !== false
         };

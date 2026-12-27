@@ -8,6 +8,7 @@
 
     let policy = {
         pausedHosts: [],
+        privatePausedHosts: [],
         antiNagUnlock: true,
         popupBlockStrict: true
     };
@@ -26,8 +27,10 @@
 
     function isHostPaused() {
         const host = currentHost();
-        if (!host || !Array.isArray(policy.pausedHosts)) return false;
-        return policy.pausedHosts.includes(host);
+        if (!host) return false;
+        const isIncognito = Boolean(browser.extension && browser.extension.inIncognitoContext);
+        const list = isIncognito ? policy.privatePausedHosts : policy.pausedHosts;
+        return Array.isArray(list) && list.includes(host);
     }
 
     browser.runtime.sendMessage({ type: 'GET_POLICY' }).then((p) => {
@@ -155,6 +158,7 @@
         if (msg.type === 'SYNC_HOST_POLICY') {
             policy = {
                 pausedHosts: Array.isArray(msg.pausedHosts) ? msg.pausedHosts : [],
+                privatePausedHosts: Array.isArray(msg.privatePausedHosts) ? msg.privatePausedHosts : [],
                 antiNagUnlock: msg.antiNagUnlock !== false,
                 popupBlockStrict: msg.popupBlockStrict !== false
             };

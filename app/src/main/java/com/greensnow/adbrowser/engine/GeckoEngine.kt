@@ -37,6 +37,9 @@ object GeckoEngine {
     private var pendingPolicyPayload: JSONObject? = null
 
     @Volatile
+    private var lastPrivatePausedHosts: Set<String> = emptySet()
+
+    @Volatile
     private var mediaShieldEventListener: ((JSONObject) -> Unit)? = null
 
     private val _uBlockReady = MutableStateFlow(false)
@@ -250,11 +253,16 @@ object GeckoEngine {
     fun syncMediaShieldPolicy(
         pausedHosts: Set<String>,
         antiNagUnlock: Boolean,
-        popupBlockStrict: Boolean
+        popupBlockStrict: Boolean,
+        privatePausedHosts: Set<String>? = null
     ) {
+        if (privatePausedHosts != null) {
+            lastPrivatePausedHosts = privatePausedHosts.toSet()
+        }
         val payload = JSONObject().apply {
             put("type", "SYNC_HOST_POLICY")
             put("pausedHosts", JSONArray(pausedHosts.toList()))
+            put("privatePausedHosts", JSONArray(lastPrivatePausedHosts.toList()))
             put("antiNagUnlock", antiNagUnlock)
             put("popupBlockStrict", popupBlockStrict)
         }

@@ -86,13 +86,21 @@ object UrlUtils {
                     key.startsWith("utm_") || key in TRACKING_EXACT_PARAMS
                 }
             val newQuery = if (kept.isEmpty()) null else kept.joinToString("&")
-            URI(
-                parsed.scheme,
-                parsed.rawAuthority,
-                parsed.rawPath,
-                newQuery,
-                parsed.rawFragment
-            ).toString()
+            buildString {
+                if (!parsed.scheme.isNullOrEmpty()) {
+                    append(parsed.scheme).append(':')
+                }
+                if (parsed.rawAuthority != null) {
+                    append("//").append(parsed.rawAuthority)
+                }
+                append(parsed.rawPath.orEmpty())
+                if (!newQuery.isNullOrEmpty()) {
+                    append('?').append(newQuery)
+                }
+                if (parsed.rawFragment != null) {
+                    append('#').append(parsed.rawFragment)
+                }
+            }
         } catch (_: Exception) {
             trimmed
         }

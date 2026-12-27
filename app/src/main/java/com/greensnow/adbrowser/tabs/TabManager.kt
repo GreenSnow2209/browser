@@ -10,7 +10,8 @@ class TabManager<S>(
     private val sessionFactory: (isPrivate: Boolean, isDesktop: Boolean) -> S,
     private val sessionCloser: (S) -> Unit,
     private val maxLiveSessions: Int = 6,
-    private val onSessionRecreated: ((BrowserTab, S) -> Unit)? = null
+    private val onSessionRecreated: ((BrowserTab, S) -> Unit)? = null,
+    private val onAllPrivateTabsClosed: (() -> Unit)? = null
 ) {
     private val sessions = LinkedHashMap<String, S>()
     private val lruOrder = ArrayDeque<String>()
@@ -178,13 +179,15 @@ class TabManager<S>(
         val currentList = _tabsFlow.value
         val index = currentList.indexOfFirst { it.id == tabId }
         if (index < 0) return
+        val hadPrivate = currentList.any { it.isPrivate }
 
         lruOrder.remove(tabId)
         sessions.remove(tabId)?.let(sessionCloser)
         val remaining = currentList.filterNot { it.id == tabId }
 
-        if (remaining.none { it.isPrivate }) {
+        if (hadPrivate && remaining.none { it.isPrivate }) {
             privateWhitelistedHosts.clear()
+            onAllPrivateTabsClosed?.invoke()
         }
 
         if (remaining.isEmpty()) {
@@ -204,8 +207,12 @@ class TabManager<S>(
     fun closeAllPrivateTabs() {
         val currentList = _tabsFlow.value
         val privateTabs = currentList.filter { it.isPrivate }
+        val hadWhitelisted = privateWhitelistedHosts.isNotEmpty()
         privateWhitelistedHosts.clear()
-        if (privateTabs.isEmpty()) return
+        if (privateTabs.isEmpty()) {
+            if (hadWhitelisted) onAllPrivateTabsClosed?.invoke()
+            return
+        }
 
         privateTabs.forEach { tab ->
             lruOrder.remove(tab.id)
@@ -217,6 +224,7 @@ class TabManager<S>(
             val fallback = createTabInternal(UrlUtils.HOME_URL, isPrivate = false, isDesktop = false)
             _tabsFlow.value = listOf(fallback)
             _activeTabFlow.value = fallback
+            onAllPrivateTabsClosed?.invoke()
             return
         }
 
@@ -224,6 +232,7 @@ class TabManager<S>(
         if (_activeTabFlow.value.isPrivate) {
             selectTab(remaining.last().id)
         }
+        onAllPrivateTabsClosed?.invoke()
     }
 
     fun closeAll() {

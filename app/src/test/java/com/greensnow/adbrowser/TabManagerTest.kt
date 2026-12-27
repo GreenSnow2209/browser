@@ -152,4 +152,22 @@ class TabManagerTest {
         assertFalse(manager.isPrivateHostWhitelisted("video.example"))
         assertTrue(manager.getPrivateWhitelistedHosts().isEmpty())
     }
+
+    @Test
+    fun `closing last private tab via closeTab invokes onAllPrivateTabsClosed callback`() {
+        var clearedCount = 0
+        val manager = TabManager(
+            sessionFactory = { isPrivate, isDesktop -> FakeSession(isPrivate, isDesktop) },
+            sessionCloser = { it.closed = true },
+            onAllPrivateTabsClosed = { clearedCount++ }
+        )
+        val p1 = manager.openTab("https://a.example", isPrivate = true, isDesktop = false, select = true)
+        val p2 = manager.openTab("https://b.example", isPrivate = true, isDesktop = false, select = true)
+
+        manager.closeTab(p1.id)
+        assertEquals(0, clearedCount)
+
+        manager.closeTab(p2.id)
+        assertEquals(1, clearedCount)
+    }
 }

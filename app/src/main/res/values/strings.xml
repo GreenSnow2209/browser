@@ -106,6 +106,7 @@
     <string name="video_fill">Tràn màn</string>
     <string name="video_rotate">Xoay</string>
     <string name="video_lock">Khóa</string>
+    <string name="video_unlock">Mở khóa</string>
     <string name="video_unlock_hint">Chạm đúp để mở khóa màn hình</string>
     <string name="video_touch_locked">Đã khóa cảm ứng</string>
     <string name="video_seek_back">-10s</string>

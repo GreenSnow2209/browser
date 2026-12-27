@@ -158,10 +158,17 @@ class MainActivity :
             onSessionRecreated = { wokenTab, newSession ->
                 attachedTabIds.remove(wokenTab.id)
                 uBlockActionAttachedIds.remove(wokenTab.id)
+                val paused = isHostCurrentlyPaused(wokenTab.url, wokenTab.isPrivate)
+                newSession.settings.useTrackingProtection = !paused
+                tabManager.updateTab(wokenTab.id) { it.copy(isSiteShieldPaused = paused) }
                 ensureDelegatesAttached(wokenTab.id, newSession)
                 if (!UrlUtils.isInternalHome(wokenTab.url)) {
                     newSession.loadUri(wokenTab.url)
                 }
+            },
+            onAllPrivateTabsClosed = {
+                GeckoEngine.clearUBlockPrivatePauses()
+                syncPolicyToExtensions()
             }
         )
 
@@ -184,9 +191,13 @@ class MainActivity :
         handleIncomingIntent(intent)
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        val shouldTrim = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (shouldTrim) {
             tabManager.hibernateBackgroundNormalTabs(keepCount = 1)
             pruneDetachedTabSets()
         }
@@ -670,10 +681,12 @@ class MainActivity :
                 }
             }
         )
-        overlay.touchLockLayer.setOnTouchListener { _, event ->
+        val touchUnlockListener = View.OnTouchListener { _, event ->
             unlockGesture.onTouchEvent(event)
             true
         }
+        overlay.touchLockLayer.setOnTouchListener(touchUnlockListener)
+        overlay.btnUnlockTouch.setOnTouchListener(touchUnlockListener)
 
         // Zero-latency fullscreen gesture detector on GeckoView:
         // Never buffers single taps; intercepts only vertical swipe in safe top 82% zone.
@@ -1086,12 +1099,11 @@ class MainActivity :
     }
 
     private fun syncPolicyToExtensions() {
-        val combined = HashSet<String>(prefs.getWhitelistedHosts())
-        combined.addAll(tabManager.getPrivateWhitelistedHosts())
         GeckoEngine.syncMediaShieldPolicy(
-            pausedHosts = combined,
+            pausedHosts = prefs.getWhitelistedHosts(),
             antiNagUnlock = prefs.antiNagUnlockEnabled,
-            popupBlockStrict = prefs.popupBlockStrict
+            popupBlockStrict = prefs.popupBlockStrict,
+            privatePausedHosts = tabManager.getPrivateWhitelistedHosts()
         )
     }
 
@@ -1181,13 +1193,7 @@ class MainActivity :
     override fun onCloseTab(tabId: String) {
         attachedTabIds.remove(tabId)
         uBlockActionAttachedIds.remove(tabId)
-        val hadPrivate = tabManager.tabsFlow.value.any { it.isPrivate }
         tabManager.closeTab(tabId)
-        val stillHasPrivate = tabManager.tabsFlow.value.any { it.isPrivate }
-        if (hadPrivate && !stillHasPrivate) {
-            GeckoEngine.clearUBlockPrivatePauses()
-            syncPolicyToExtensions()
-        }
     }
 
     override fun onNewNormalTab() {
@@ -1206,8 +1212,6 @@ class MainActivity :
                 uBlockActionAttachedIds.remove(it.id)
             }
         tabManager.closeAllPrivateTabs()
-        GeckoEngine.clearUBlockPrivatePauses()
-        syncPolicyToExtensions()
     }
 
     private fun toggleDesktopModeForActiveTab(enabled: Boolean) {
@@ -1465,6 +1469,7 @@ class MainActivity :
                 }
 
                 val targetUrl = if (uri.isBlank()) "about:blank" else uri
+                val childPaused = isHostCurrentlyPaused(targetUrl, isPrivate)
                 val newTab = tabManager.openTab(
                     url = targetUrl,
                     isPrivate = isPrivate,
@@ -1472,6 +1477,10 @@ class MainActivity :
                     select = true
                 )
                 val childSession = tabManager.getSession(newTab.id)!!
+                childSession.settings.useTrackingProtection = !childPaused
+                if (childPaused) {
+                    tabManager.updateTab(newTab.id) { it.copy(isSiteShieldPaused = true) }
+                }
                 ensureDelegatesAttached(newTab.id, childSession)
                 return GeckoResult.fromValue(childSession)
             }

@@ -99,6 +99,10 @@ class UrlUtilsTest {
             "https://news.example.com/post?id=42",
             UrlUtils.cleanTrackingParams("https://news.example.com/post?gclid=1&id=42&igsh=abc")
         )
+        assertEquals(
+            "https://www.google.com/search?q=c%C3%A1ch%20ch%E1%BA%B7n#sec%201",
+            UrlUtils.cleanTrackingParams("https://www.google.com/search?q=c%C3%A1ch%20ch%E1%BA%B7n&utm_source=fb#sec%201")
+        )
     }
 
     @Test
