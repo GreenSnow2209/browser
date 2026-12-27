@@ -1,0 +1,30 @@
+{
+  "manifest_version": 2,
+  "name": "Khiên Media & Popup Guard",
+  "version": "1.0.0",
+  "description": "Companion extension for video controls, popup classification, and anti-nag unlock",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "media-shield@greensnow.adbrowser",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "<all_urls>",
+    "nativeMessaging",
+    "geckoViewAddons"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}
