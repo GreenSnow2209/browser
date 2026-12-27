@@ -14,7 +14,11 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.greensnow.adbrowser"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.greensnow.adbrowser"
