@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/videoOverlayRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:visibility="gone">
+
+    <!-- Center HUD (brightness / volume / seek feedback) -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardVideoHud"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:visibility="gone"
+        app:cardBackgroundColor="#B3000000"
+        app:cardCornerRadius="14dp"
+        app:cardElevation="0dp">
+
+        <TextView
+            android:id="@+id/tvVideoHud"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="18dp"
+            android:paddingVertical="10dp"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Compact Top-Right Quick Bar -->
+    <HorizontalScrollView
+        android:id="@+id/scrollVideoQuickBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="12dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/llVideoQuickBar"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="#B3111827"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="4dp">
+
+            <ImageButton
+                android:id="@+id/btnVideoReplay10"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/video_seek_back"
+                android:src="@drawable/ic_replay_10"
+                app:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnVideoForward10"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/video_seek_fwd"
+                android:src="@drawable/ic_forward_10"
+                app:tint="#FFFFFF" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVideoSpeed"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:minWidth="48dp"
+                android:paddingHorizontal="8dp"
+                android:text="1.0x"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/btnVideoFitFill"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/video_fill"
+                android:src="@drawable/ic_fit_screen"
+                app:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnVideoRotate"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/video_rotate"
+                android:src="@drawable/ic_rotate"
+                app:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnVideoLock"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/video_lock"
+                android:src="@drawable/ic_lock"
+                app:tint="#FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnVideoExitFullscreen"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/video_exit_fullscreen"
+                android:src="@drawable/ic_fullscreen_exit"
+                app:tint="#FFFFFF" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- Small Toggle Handle when Quick Bar Auto-Hides -->
+    <ImageButton
+        android:id="@+id/btnToggleVideoBar"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="12dp"
+        android:background="#80111827"
+        android:contentDescription="@string/video_speed_title"
+        android:src="@drawable/ic_speed"
+        android:visibility="gone"
+        app:tint="#FFFFFF" />
+
+    <!-- Touch-Lock Blocker & Unlock Button -->
+    <FrameLayout
+        android:id="@+id/touchLockLayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnUnlockTouch"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="14dp"
+            android:text="@string/video_lock"
+            app:backgroundTint="#CC111827"
+            app:icon="@drawable/ic_lock_open"
+            app:iconTint="#FFFFFF"
+            android:textColor="#FFFFFF" />
+    </FrameLayout>
+</FrameLayout>
