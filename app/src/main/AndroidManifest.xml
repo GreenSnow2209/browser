@@ -36,6 +36,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.BookmarksActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.HistoryActivity"
+            android:exported="false" />
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="false" />
+
     </application>
 
 </manifest>
