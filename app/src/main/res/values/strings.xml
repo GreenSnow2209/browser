@@ -100,6 +100,7 @@
     <string name="quick_clean_done">Đã dọn sạch cache &amp; dữ liệu duyệt web</string>
 
     <string name="video_speed_title">Tốc độ phát</string>
+    <string name="video_speed_default">1.0x</string>
     <string name="video_speed_fmt">%1$sx</string>
     <string name="video_fit">Vừa khung</string>
     <string name="video_fill">Tràn màn</string>

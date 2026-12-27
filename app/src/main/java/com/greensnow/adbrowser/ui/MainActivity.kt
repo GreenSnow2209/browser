@@ -1,18 +1,28 @@
 package com.greensnow.adbrowser.ui
 
+import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.GestureDetector
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.PopupMenu
@@ -27,11 +37,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.greensnow.adbrowser.R
 import com.greensnow.adbrowser.data.BrowserDatabase
 import com.greensnow.adbrowser.data.BrowserPrefs
+import com.greensnow.adbrowser.data.FrequentSite
 import com.greensnow.adbrowser.databinding.ActivityMainBinding
 import com.greensnow.adbrowser.engine.GeckoEngine
 import com.greensnow.adbrowser.model.SearchEngine
@@ -39,34 +51,65 @@ import com.greensnow.adbrowser.tabs.BrowserTab
 import com.greensnow.adbrowser.tabs.TabManager
 import com.greensnow.adbrowser.util.DownloadHelper
 import com.greensnow.adbrowser.util.ExternalSchemeGuard
+import com.greensnow.adbrowser.util.GestureSide
 import com.greensnow.adbrowser.util.UriAction
 import com.greensnow.adbrowser.util.UrlUtils
+import com.greensnow.adbrowser.util.VideoGestureMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebResponse
+import kotlin.math.abs
 
 class MainActivity :
     AppCompatActivity(),
     ShieldBottomSheet.Listener,
     TabSwitcherBottomSheet.Listener {
 
+    private enum class SwipeMode { NONE, BRIGHTNESS, VOLUME }
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: BrowserPrefs
     private lateinit var db: BrowserDatabase
     private lateinit var tabManager: TabManager<GeckoSession>
     private lateinit var homeBookmarksAdapter: BookmarkHistoryAdapter
+    private lateinit var audioManager: AudioManager
 
     private val attachedTabIds = HashSet<String>()
+    private val uBlockActionAttachedIds = HashSet<String>()
+    private val bookmarkedUrls = HashSet<String>()
+
     private var activeSessionBoundId: String? = null
     private var activeSearchEngineOverride: SearchEngine? = null
     private var isFullscreen = false
+    private var isVideoPlaying = false
+    private var isTouchLocked = false
+    private var isAspectFill = false
+    private var currentVideoSpeed = 1.0f
+    private var currentOrientationIsLandscape = false
+    private var lastTrustedBlankUrl: String = ""
+    private var lastTrustedBlankTimestamp: Long = 0L
     private var pendingAndroidPermissionCallback: GeckoSession.PermissionDelegate.Callback? = null
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val hideHudRunnable = Runnable {
+        binding.videoOverlay.cardVideoHud.visibility = View.GONE
+    }
+    private val hideQuickBarRunnable = Runnable {
+        if (isFullscreen && !isTouchLocked) {
+            binding.videoOverlay.scrollVideoQuickBar.visibility = View.GONE
+            binding.videoOverlay.btnToggleVideoBar.visibility = View.VISIBLE
+        }
+    }
 
     override val tabsFlow: StateFlow<List<BrowserTab>>
         get() = tabManager.tabsFlow
@@ -82,8 +125,9 @@ class MainActivity :
                     loadInCurrentTab(url)
                 }
             }
-            refreshHomeBookmarks()
+            refreshHomeData()
             updateSearchHint()
+            syncPolicyToExtensions()
         }
 
     private val androidPermissionLauncher =
@@ -101,6 +145,7 @@ class MainActivity :
 
         prefs = BrowserPrefs(this)
         db = BrowserDatabase(this)
+        audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
 
         tabManager = TabManager(
             sessionFactory = { isPrivate, isDesktop ->
@@ -108,15 +153,28 @@ class MainActivity :
             },
             sessionCloser = { session ->
                 session.close()
+            },
+            maxLiveSessions = MAX_LIVE_SESSIONS,
+            onSessionRecreated = { wokenTab, newSession ->
+                attachedTabIds.remove(wokenTab.id)
+                uBlockActionAttachedIds.remove(wokenTab.id)
+                ensureDelegatesAttached(wokenTab.id, newSession)
+                if (!UrlUtils.isInternalHome(wokenTab.url)) {
+                    newSession.loadUri(wokenTab.url)
+                }
             }
         )
 
+        setupMediaShieldEvents()
         setupInitialSession()
         setupToolbarAndOmnibox()
+        setupBottomBar()
         setupHomePage()
         setupFindBar()
+        setupVideoOverlayControls()
         setupBackNavigation()
         observeTabState()
+        syncPolicyToExtensions()
 
         handleIncomingIntent(intent)
     }
@@ -124,6 +182,51 @@ class MainActivity :
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            tabManager.hibernateBackgroundNormalTabs(keepCount = 1)
+            pruneDetachedTabSets()
+        }
+    }
+
+    private fun pruneDetachedTabSets() {
+        val liveIds = tabManager.tabsFlow.value
+            .filterNot { it.isHibernated }
+            .mapTo(HashSet()) { it.id }
+        attachedTabIds.retainAll(liveIds)
+        uBlockActionAttachedIds.retainAll(liveIds)
+    }
+
+    private fun setupMediaShieldEvents() {
+        GeckoEngine.setOnMediaShieldEventListener { json ->
+            val type = json.optString("type")
+            runOnUiThread {
+                when (type) {
+                    "TRUSTED_BLANK_CLICK" -> {
+                        lastTrustedBlankUrl = json.optString("url")
+                        lastTrustedBlankTimestamp = System.currentTimeMillis()
+                    }
+                    "POPUP_BLOCKED_DOM" -> {
+                        val blockedUrl = json.optString("url")
+                        showPopupBlockedSnackbar(blockedUrl)
+                    }
+                    "VIDEO_STATE" -> {
+                        if (json.has("speed")) {
+                            currentVideoSpeed = VideoGestureMath.clampPlaybackSpeed(
+                                json.optDouble("speed", 1.0).toFloat()
+                            )
+                            updateSpeedButtonLabel()
+                        }
+                        if (json.has("aspectFill")) {
+                            isAspectFill = json.optBoolean("aspectFill", false)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -145,22 +248,64 @@ class MainActivity :
         if (attachedTabIds.add(tabId)) {
             attachDelegates(tabId, session)
         }
+        val uBlockExt = GeckoEngine.uBlockExtension.value
+        if (uBlockExt != null && uBlockActionAttachedIds.add(tabId)) {
+            attachUBlockActionDelegate(tabId, session, uBlockExt)
+        }
+    }
+
+    private fun attachUBlockActionDelegate(
+        tabId: String,
+        session: GeckoSession,
+        extension: WebExtension
+    ) {
+        session.webExtensionController.setActionDelegate(
+            extension,
+            object : WebExtension.ActionDelegate {
+                override fun onBrowserAction(
+                    extension: WebExtension,
+                    session: GeckoSession?,
+                    action: WebExtension.Action
+                ) {
+                    val count = parseBadgeCount(action.badgeText)
+                    tabManager.updateTab(tabId) { it.copy(blockedCount = count) }
+                }
+            }
+        )
+    }
+
+    private fun parseBadgeCount(badgeText: String?): Int {
+        val clean = badgeText?.trim().orEmpty()
+        if (clean.isEmpty()) return 0
+        if (clean.endsWith("k", ignoreCase = true)) {
+            val base = clean.dropLast(1).toFloatOrNull() ?: return 0
+            return (base * 1000f).toInt()
+        }
+        return clean.toIntOrNull() ?: 0
     }
 
     private fun setupToolbarAndOmnibox() {
         binding.btnShield.setOnClickListener {
             val active = tabManager.activeTabFlow.value
+            val host = UrlUtils.extractNormalizedHost(active.url)
+            val paused = isHostCurrentlyPaused(active.url, active.isPrivate)
             ShieldBottomSheet.newInstance(
                 isPrivate = active.isPrivate,
-                isDesktopMode = active.isDesktopMode
+                isDesktopMode = active.isDesktopMode,
+                isSitePaused = paused,
+                host = host,
+                blockedCount = active.blockedCount,
+                trackerBlockedCount = active.trackerBlockedCount,
+                blockedDomains = active.blockedDomains
             ).show(supportFragmentManager, "shield_sheet")
         }
 
-        binding.btnTabs.setOnClickListener {
-            TabSwitcherBottomSheet().show(supportFragmentManager, "tab_switcher")
+        binding.btnReloadUrl.setOnClickListener {
+            val active = tabManager.activeTabFlow.value
+            if (!UrlUtils.isInternalHome(active.url)) {
+                tabManager.getSession(active.id)?.reload()
+            }
         }
-
-        binding.btnMenu.setOnClickListener { showOverflowMenu(it) }
 
         binding.btnClearUrl.setOnClickListener {
             binding.etUrl.setText("")
@@ -169,8 +314,9 @@ class MainActivity :
 
         binding.etUrl.setOnFocusChangeListener { _, hasFocus ->
             binding.searchEngineChipsScroll.visibility = if (hasFocus) View.VISIBLE else View.GONE
-            binding.btnClearUrl.visibility =
-                if (hasFocus && !binding.etUrl.text.isNullOrEmpty()) View.VISIBLE else View.GONE
+            binding.bottomBar.visibility = if (hasFocus || isFullscreen) View.GONE else View.VISIBLE
+            updateUrlActionButtons(hasFocus, tabManager.activeTabFlow.value)
+
             if (hasFocus) {
                 val selectedEngine = activeSearchEngineOverride ?: prefs.defaultSearchEngine
                 syncEngineChips(selectedEngine)
@@ -222,6 +368,68 @@ class MainActivity :
         binding.chipGoogle.setOnClickListener { selectOverrideEngine(SearchEngine.GOOGLE) }
     }
 
+    private fun setupBottomBar() {
+        binding.btnNavBack.setOnClickListener {
+            val active = tabManager.activeTabFlow.value
+            val session = tabManager.getSession(active.id)
+            if (!UrlUtils.isInternalHome(active.url) && active.canGoBack && session != null) {
+                session.goBack()
+            } else if (!UrlUtils.isInternalHome(active.url)) {
+                returnActiveTabToHome()
+            }
+        }
+
+        binding.btnNavForward.setOnClickListener {
+            val active = tabManager.activeTabFlow.value
+            if (active.canGoForward) {
+                tabManager.getSession(active.id)?.goForward()
+            }
+        }
+
+        binding.btnNavHome.setOnClickListener {
+            val active = tabManager.activeTabFlow.value
+            if (!UrlUtils.isInternalHome(active.url)) {
+                returnActiveTabToHome()
+            }
+        }
+
+        binding.btnTabs.setOnClickListener {
+            TabSwitcherBottomSheet().show(supportFragmentManager, "tab_switcher")
+        }
+
+        binding.btnMenu.setOnClickListener { showOverflowMenu(it) }
+    }
+
+    private fun returnActiveTabToHome() {
+        val active = tabManager.activeTabFlow.value
+        val session = tabManager.getSession(active.id)
+        session?.stop()
+        if (session != null) {
+            GeckoEngine.setTabActive(session, false)
+        }
+        tabManager.updateTab(active.id) {
+            it.copy(
+                url = UrlUtils.HOME_URL,
+                title = "",
+                progress = 0,
+                isLoading = false,
+                isSecure = false,
+                blockedCount = 0,
+                trackerBlockedCount = 0,
+                blockedDomains = emptyList(),
+                isSiteShieldPaused = false
+            )
+        }
+    }
+
+    private fun updateUrlActionButtons(hasFocus: Boolean, tab: BrowserTab) {
+        val isHome = UrlUtils.isInternalHome(tab.url)
+        binding.btnClearUrl.visibility =
+            if (hasFocus && !binding.etUrl.text.isNullOrEmpty()) View.VISIBLE else View.GONE
+        binding.btnReloadUrl.visibility =
+            if (!hasFocus && !isHome) View.VISIBLE else View.GONE
+    }
+
     private fun selectOverrideEngine(engine: SearchEngine) {
         activeSearchEngineOverride = engine
         if (binding.etUrl.hasFocus()) {
@@ -252,10 +460,16 @@ class MainActivity :
         homeBookmarksAdapter = BookmarkHistoryAdapter(
             onClick = { item -> loadInCurrentTab(item.url) },
             onDelete = { item ->
-                db.removeBookmarkByUrl(item.url)
-                refreshHomeBookmarks()
+                bookmarkedUrls.remove(item.url)
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        db.removeBookmarkByUrl(item.url)
+                    }
+                    refreshHomeData()
+                }
             }
         )
+        binding.homeView.rvHomeBookmarks.setHasFixedSize(true)
         binding.homeView.rvHomeBookmarks.layoutManager = LinearLayoutManager(this)
         binding.homeView.rvHomeBookmarks.adapter = homeBookmarksAdapter
 
@@ -268,8 +482,13 @@ class MainActivity :
             onNewIncognitoTab()
         }
 
+        binding.homeView.btnHomeQuickClean.setOnClickListener {
+            GeckoEngine.clearBrowsingData()
+            Snackbar.make(binding.root, R.string.quick_clean_done, Snackbar.LENGTH_SHORT).show()
+        }
+
         updateSearchHint()
-        refreshHomeBookmarks()
+        refreshHomeData()
     }
 
     private fun updateSearchHint() {
@@ -277,11 +496,45 @@ class MainActivity :
         binding.homeView.tvHomeSearchHint.text = getString(R.string.home_search_hint, engineName)
     }
 
-    private fun refreshHomeBookmarks() {
-        val items = db.getAllBookmarks().map { SavedPageRow(it.id, it.title, it.url) }
-        homeBookmarksAdapter.submitList(items)
-        binding.homeView.tvHomeBookmarksEmpty.visibility =
-            if (items.isEmpty()) View.VISIBLE else View.GONE
+    private fun refreshHomeData() {
+        lifecycleScope.launch {
+            val (bookmarks, frequent) = withContext(Dispatchers.IO) {
+                val b = db.getAllBookmarks()
+                val f = db.getFrequentSites(6)
+                b to f
+            }
+            bookmarkedUrls.clear()
+            bookmarks.forEach { bookmarkedUrls.add(it.url) }
+
+            val rows = bookmarks.map { SavedPageRow(it.id, it.title, it.url) }
+            homeBookmarksAdapter.submitList(rows)
+            binding.homeView.tvHomeBookmarksEmpty.visibility =
+                if (rows.isEmpty()) View.VISIBLE else View.GONE
+
+            renderFrequentSites(frequent)
+        }
+    }
+
+    private fun renderFrequentSites(sites: List<FrequentSite>) {
+        val group = binding.homeView.chipGroupFrequent
+        group.removeAllViews()
+        if (sites.isEmpty()) {
+            binding.homeView.tvHomeFrequentTitle.visibility = View.GONE
+            group.visibility = View.GONE
+            return
+        }
+        binding.homeView.tvHomeFrequentTitle.visibility = View.VISIBLE
+        group.visibility = View.VISIBLE
+        for (site in sites) {
+            val label = site.title.ifBlank { UrlUtils.extractDisplayHost(site.url) }
+            val shortLabel = if (label.length > 22) label.take(21) + "…" else label
+            val chip = Chip(this).apply {
+                text = shortLabel
+                isCheckable = false
+                setOnClickListener { loadInCurrentTab(site.url) }
+            }
+            group.addView(chip)
+        }
     }
 
     private fun setupFindBar() {
@@ -329,13 +582,260 @@ class MainActivity :
         )
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupVideoOverlayControls() {
+        val overlay = binding.videoOverlay
+
+        overlay.btnVideoReplay10.setOnClickListener {
+            seekVideoBy(-10)
+            showVideoHud(getString(R.string.video_seek_back))
+            scheduleQuickBarAutoHide()
+        }
+
+        overlay.btnVideoForward10.setOnClickListener {
+            seekVideoBy(10)
+            showVideoHud(getString(R.string.video_seek_fwd))
+            scheduleQuickBarAutoHide()
+        }
+
+        overlay.btnVideoSpeed.setOnClickListener { anchor ->
+            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f)
+            val popup = PopupMenu(this, anchor)
+            speeds.forEachIndexed { idx, s ->
+                popup.menu.add(0, idx, idx, getString(R.string.video_speed_fmt, formatSpeed(s)))
+            }
+            popup.setOnMenuItemClickListener { item ->
+                val chosen = VideoGestureMath.clampPlaybackSpeed(speeds[item.itemId])
+                currentVideoSpeed = chosen
+                updateSpeedButtonLabel()
+                GeckoEngine.sendVideoCommand(
+                    "SET_SPEED",
+                    JSONObject().put("speed", chosen.toDouble())
+                )
+                scheduleQuickBarAutoHide()
+                true
+            }
+            popup.show()
+        }
+
+        overlay.btnVideoFitFill.setOnClickListener {
+            isAspectFill = !isAspectFill
+            GeckoEngine.sendVideoCommand(
+                "SET_ASPECT_FILL",
+                JSONObject().put("fill", isAspectFill)
+            )
+            showVideoHud(
+                getString(if (isAspectFill) R.string.video_fill else R.string.video_fit)
+            )
+            scheduleQuickBarAutoHide()
+        }
+
+        overlay.btnVideoRotate.setOnClickListener {
+            currentOrientationIsLandscape = !currentOrientationIsLandscape
+            requestedOrientation = if (currentOrientationIsLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+            scheduleQuickBarAutoHide()
+        }
+
+        overlay.btnVideoLock.setOnClickListener {
+            setTouchLocked(true)
+        }
+
+        overlay.btnVideoExitFullscreen.setOnClickListener {
+            val session = tabManager.getSession(tabManager.activeTabFlow.value.id)
+            session?.exitFullScreen()
+            setFullscreenUi(false, null)
+        }
+
+        overlay.btnToggleVideoBar.setOnClickListener {
+            overlay.btnToggleVideoBar.visibility = View.GONE
+            overlay.scrollVideoQuickBar.visibility = View.VISIBLE
+            scheduleQuickBarAutoHide()
+        }
+
+        val unlockGesture = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    showVideoHud(getString(R.string.video_unlock_hint))
+                    return true
+                }
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    setTouchLocked(false)
+                    return true
+                }
+            }
+        )
+        overlay.touchLockLayer.setOnTouchListener { _, event ->
+            unlockGesture.onTouchEvent(event)
+            true
+        }
+
+        // Zero-latency fullscreen gesture detector on GeckoView:
+        // Never buffers single taps; intercepts only vertical swipe in safe top 82% zone.
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var startBrightness = 0.5f
+        var startVolume = 0
+        var swipeMode = SwipeMode.NONE
+
+        val doubleTapDetector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (!isFullscreen || isTouchLocked) return false
+                    if (!VideoGestureMath.isInGestureSafeZone(e.y, binding.geckoView.height.toFloat())) {
+                        return false
+                    }
+                    val activeUrl = tabManager.activeTabFlow.value.url
+                    if (VideoGestureMath.shouldDelegateDoubleTapToNativePlayer(activeUrl)) {
+                        return false
+                    }
+                    val side = VideoGestureMath.classifySide(e.x, binding.geckoView.width.toFloat())
+                    if (side == GestureSide.LEFT) {
+                        seekVideoBy(-10)
+                        showVideoHud(getString(R.string.video_seek_back))
+                    } else {
+                        seekVideoBy(10)
+                        showVideoHud(getString(R.string.video_seek_fwd))
+                    }
+                    return true
+                }
+            }
+        )
+
+        binding.geckoView.setOnTouchListener { view, event ->
+            if (!isFullscreen || isTouchLocked) {
+                swipeMode = SwipeMode.NONE
+                return@setOnTouchListener false
+            }
+
+            doubleTapDetector.onTouchEvent(event)
+
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    swipeMode = SwipeMode.NONE
+                    startBrightness = window.attributes.screenBrightness.let {
+                        if (it < 0f) 0.5f else it
+                    }
+                    startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    false
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount > 1) {
+                        swipeMode = SwipeMode.NONE
+                        return@setOnTouchListener false
+                    }
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (swipeMode == SwipeMode.NONE) {
+                        val h = view.height.toFloat()
+                        if (abs(dy) > touchSlop &&
+                            abs(dy) > abs(dx) * 1.4f &&
+                            VideoGestureMath.isInGestureSafeZone(downY, h)
+                        ) {
+                            swipeMode = if (VideoGestureMath.classifySide(downX, view.width.toFloat()) == GestureSide.LEFT) {
+                                SwipeMode.BRIGHTNESS
+                            } else {
+                                SwipeMode.VOLUME
+                            }
+                            return@setOnTouchListener true
+                        }
+                        return@setOnTouchListener false
+                    }
+
+                    val h = view.height.toFloat()
+                    if (swipeMode == SwipeMode.BRIGHTNESS) {
+                        val nextB = VideoGestureMath.computeBrightness(startBrightness, dy, h)
+                        val attrs = window.attributes
+                        attrs.screenBrightness = nextB
+                        window.attributes = attrs
+                        showVideoHud(getString(R.string.video_brightness_fmt, (nextB * 100).toInt()))
+                    } else if (swipeMode == SwipeMode.VOLUME) {
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val nextVol = VideoGestureMath.computeVolume(startVolume, maxVol, dy, h)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                        val pct = ((nextVol.toFloat() / maxVol) * 100f).toInt()
+                        showVideoHud(getString(R.string.video_volume_fmt, pct))
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val consumed = swipeMode != SwipeMode.NONE
+                    swipeMode = SwipeMode.NONE
+                    consumed
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    private fun seekVideoBy(deltaSeconds: Int) {
+        GeckoEngine.sendVideoCommand(
+            "SEEK_BY",
+            JSONObject().put("delta", deltaSeconds)
+        )
+    }
+
+    private fun updateSpeedButtonLabel() {
+        binding.videoOverlay.btnVideoSpeed.text =
+            getString(R.string.video_speed_fmt, formatSpeed(currentVideoSpeed))
+    }
+
+    private fun formatSpeed(speed: Float): String {
+        return if (speed % 1f == 0f) speed.toInt().toString() + ".0" else speed.toString()
+    }
+
+    private fun showVideoHud(text: String) {
+        binding.videoOverlay.tvVideoHud.text = text
+        binding.videoOverlay.cardVideoHud.visibility = View.VISIBLE
+        uiHandler.removeCallbacks(hideHudRunnable)
+        uiHandler.postDelayed(hideHudRunnable, 1100L)
+    }
+
+    private fun scheduleQuickBarAutoHide() {
+        uiHandler.removeCallbacks(hideQuickBarRunnable)
+        if (isFullscreen && !isTouchLocked) {
+            uiHandler.postDelayed(hideQuickBarRunnable, 3500L)
+        }
+    }
+
+    private fun setTouchLocked(locked: Boolean) {
+        isTouchLocked = locked
+        binding.videoOverlay.touchLockLayer.visibility = if (locked) View.VISIBLE else View.GONE
+        if (locked) {
+            uiHandler.removeCallbacks(hideQuickBarRunnable)
+            binding.videoOverlay.scrollVideoQuickBar.visibility = View.GONE
+            binding.videoOverlay.btnToggleVideoBar.visibility = View.GONE
+            showVideoHud(getString(R.string.video_touch_locked))
+        } else {
+            binding.videoOverlay.scrollVideoQuickBar.visibility = View.VISIBLE
+            binding.videoOverlay.btnToggleVideoBar.visibility = View.GONE
+            scheduleQuickBarAutoHide()
+        }
+    }
+
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (isFullscreen) {
+                    if (isTouchLocked) {
+                        showVideoHud(getString(R.string.video_unlock_hint))
+                        return
+                    }
                     val session = tabManager.getSession(tabManager.activeTabFlow.value.id)
                     session?.exitFullScreen()
-                    setFullscreenUi(false)
+                    setFullscreenUi(false, null)
                     return
                 }
                 if (binding.findBar.visibility == View.VISIBLE) {
@@ -354,20 +854,12 @@ class MainActivity :
                     return
                 }
                 if (!UrlUtils.isInternalHome(active.url)) {
-                    session?.stop()
-                    session?.setActive(false)
-                    tabManager.updateTab(active.id) {
-                        it.copy(
-                            url = UrlUtils.HOME_URL,
-                            title = "",
-                            progress = 0,
-                            isLoading = false,
-                            isSecure = false
-                        )
-                    }
+                    returnActiveTabToHome()
                     return
                 }
                 if (tabManager.tabsFlow.value.size > 1) {
+                    attachedTabIds.remove(active.id)
+                    uBlockActionAttachedIds.remove(active.id)
                     tabManager.closeTab(active.id)
                     return
                 }
@@ -381,9 +873,20 @@ class MainActivity :
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    GeckoEngine.uBlockReady.collect { ready ->
-                        val tintRes = if (ready) R.color.shield_active else R.color.shield_warning
-                        binding.btnShield.setColorFilter(ContextCompat.getColor(this@MainActivity, tintRes))
+                    GeckoEngine.uBlockExtension.collect { ext ->
+                        if (ext != null) {
+                            for (tab in tabManager.tabsFlow.value) {
+                                val session = tabManager.getSession(tab.id) ?: continue
+                                if (uBlockActionAttachedIds.add(tab.id)) {
+                                    attachUBlockActionDelegate(tab.id, session, ext)
+                                }
+                            }
+                        }
+                    }
+                }
+                launch {
+                    GeckoEngine.uBlockReady.collect {
+                        renderShieldButton(tabManager.activeTabFlow.value)
                     }
                 }
                 launch {
@@ -395,11 +898,20 @@ class MainActivity :
                     tabManager.activeTabFlow.collect { tab ->
                         val session = tabManager.getSession(tab.id)
                         if (session != null && activeSessionBoundId != tab.id) {
+                            activeSessionBoundId?.let { prevId ->
+                                if (prevId != tab.id) {
+                                    tabManager.getSession(prevId)?.let { prevSession ->
+                                        GeckoEngine.setTabActive(prevSession, false)
+                                    }
+                                }
+                            }
                             ensureDelegatesAttached(tab.id, session)
                             binding.geckoView.setSession(session)
                             activeSessionBoundId = tab.id
                         }
-                        session?.setActive(!UrlUtils.isInternalHome(tab.url))
+                        if (session != null) {
+                            GeckoEngine.setTabActive(session, !UrlUtils.isInternalHome(tab.url))
+                        }
                         renderActiveTab(tab)
                     }
                 }
@@ -412,15 +924,17 @@ class MainActivity :
         binding.homeView.root.visibility = if (isHome) View.VISIBLE else View.GONE
         binding.geckoView.visibility = if (isHome) View.INVISIBLE else View.VISIBLE
         if (isHome) {
-            refreshHomeBookmarks()
+            refreshHomeData()
         }
 
         applyToolbarTheme(tab.isPrivate)
         applyImePrivacyFlag(tab.isPrivate)
+        renderShieldButton(tab)
 
         if (!binding.etUrl.hasFocus()) {
             renderUrlDisplay(tab)
         }
+        updateUrlActionButtons(binding.etUrl.hasFocus(), tab)
 
         binding.ivSecurityIcon.setImageResource(
             when {
@@ -432,6 +946,33 @@ class MainActivity :
 
         binding.progressBar.visibility = if (tab.isLoading && !isHome) View.VISIBLE else View.GONE
         binding.progressBar.progress = tab.progress
+
+        binding.btnNavBack.isEnabled = !isHome
+        binding.btnNavBack.alpha = if (!isHome) 1f else 0.35f
+        binding.btnNavForward.isEnabled = tab.canGoForward
+        binding.btnNavForward.alpha = if (tab.canGoForward) 1f else 0.35f
+        binding.btnNavHome.isEnabled = !isHome
+        binding.btnNavHome.alpha = if (!isHome) 1f else 0.45f
+    }
+
+    private fun renderShieldButton(tab: BrowserTab) {
+        val isHome = UrlUtils.isInternalHome(tab.url)
+        val paused = !isHome && isHostCurrentlyPaused(tab.url, tab.isPrivate)
+        val ready = GeckoEngine.uBlockReady.value
+        val tintRes = when {
+            paused -> R.color.shield_warning
+            ready -> R.color.shield_active
+            else -> R.color.shield_warning
+        }
+        binding.btnShield.setColorFilter(ContextCompat.getColor(this, tintRes))
+
+        val totalBlocked = tab.blockedCount + tab.trackerBlockedCount
+        if (!isHome && totalBlocked > 0) {
+            binding.tvShieldBadge.visibility = View.VISIBLE
+            binding.tvShieldBadge.text = if (totalBlocked > 99) "99+" else totalBlocked.toString()
+        } else {
+            binding.tvShieldBadge.visibility = View.GONE
+        }
     }
 
     private fun applyToolbarTheme(isPrivate: Boolean) {
@@ -447,10 +988,15 @@ class MainActivity :
             val hintLavender = Color.parseColor("#D8B4FE")
 
             binding.toolbarContainer.setBackgroundColor(incognitoBg)
+            binding.bottomBar.setBackgroundColor(incognitoBg)
             binding.etUrl.setTextColor(white)
             binding.etUrl.setHintTextColor(hintLavender)
             binding.ivSecurityIcon.setColorFilter(incognitoAccent)
+            binding.btnReloadUrl.setColorFilter(white)
             binding.btnClearUrl.setColorFilter(white)
+            binding.btnNavBack.setColorFilter(white)
+            binding.btnNavForward.setColorFilter(white)
+            binding.btnNavHome.setColorFilter(white)
             binding.btnMenu.setColorFilter(white)
             binding.tvTabCount.setTextColor(white)
             binding.tvTabCount.background = GradientDrawable().apply {
@@ -471,10 +1017,15 @@ class MainActivity :
             binding.btnFindClose.setColorFilter(white)
         } else {
             binding.toolbarContainer.setBackgroundColor(surface)
+            binding.bottomBar.setBackgroundColor(surface)
             binding.etUrl.setTextColor(onSurface)
             binding.etUrl.setHintTextColor(onSurfaceVariant)
             binding.ivSecurityIcon.setColorFilter(onSurfaceVariant)
+            binding.btnReloadUrl.setColorFilter(onSurfaceVariant)
             binding.btnClearUrl.setColorFilter(onSurfaceVariant)
+            binding.btnNavBack.setColorFilter(onSurface)
+            binding.btnNavForward.setColorFilter(onSurface)
+            binding.btnNavHome.setColorFilter(onSurface)
             binding.btnMenu.setColorFilter(onSurface)
             binding.tvTabCount.setTextColor(onSurface)
             binding.tvTabCount.setBackgroundResource(R.drawable.bg_tab_counter)
@@ -524,21 +1075,47 @@ class MainActivity :
         }
     }
 
+    private fun isHostCurrentlyPaused(url: String?, isPrivate: Boolean): Boolean {
+        val host = UrlUtils.extractNormalizedHost(url)
+        if (host.isEmpty()) return false
+        return if (isPrivate) {
+            tabManager.isPrivateHostWhitelisted(host)
+        } else {
+            prefs.isHostWhitelisted(host)
+        }
+    }
+
+    private fun syncPolicyToExtensions() {
+        val combined = HashSet<String>(prefs.getWhitelistedHosts())
+        combined.addAll(tabManager.getPrivateWhitelistedHosts())
+        GeckoEngine.syncMediaShieldPolicy(
+            pausedHosts = combined,
+            antiNagUnlock = prefs.antiNagUnlockEnabled,
+            popupBlockStrict = prefs.popupBlockStrict
+        )
+    }
+
     private fun loadInCurrentTab(url: String) {
         val active = tabManager.activeTabFlow.value
         val session = tabManager.getSession(active.id) ?: return
+        val paused = isHostCurrentlyPaused(url, active.isPrivate)
+        session.settings.useTrackingProtection = !paused
         tabManager.updateTab(active.id) {
             it.copy(
                 url = url,
                 title = if (UrlUtils.isInternalHome(url)) "" else it.title,
-                isSecure = if (UrlUtils.isInternalHome(url)) false else it.isSecure
+                isSecure = if (UrlUtils.isInternalHome(url)) false else it.isSecure,
+                blockedCount = 0,
+                trackerBlockedCount = 0,
+                blockedDomains = emptyList(),
+                isSiteShieldPaused = paused
             )
         }
         if (UrlUtils.isInternalHome(url)) {
             session.stop()
-            session.setActive(false)
+            GeckoEngine.setTabActive(session, false)
         } else {
-            session.setActive(true)
+            GeckoEngine.setTabActive(session, true)
             session.loadUri(url)
         }
     }
@@ -551,9 +1128,11 @@ class MainActivity :
             select = true
         )
         val session = tabManager.getSession(created.id) ?: return
+        val paused = isHostCurrentlyPaused(url, isPrivate)
+        session.settings.useTrackingProtection = !paused
         ensureDelegatesAttached(created.id, session)
         if (!UrlUtils.isInternalHome(url)) {
-            session.setActive(true)
+            GeckoEngine.setTabActive(session, true)
             session.loadUri(url)
         }
     }
@@ -567,7 +1146,33 @@ class MainActivity :
         openNewTabAndLoad(dashboardUrl, isPrivate = active.isPrivate)
     }
 
-    override fun onToggleSiteShieldPause(paused: Boolean) = Unit
+    override fun onToggleSiteShieldPause(paused: Boolean) {
+        val active = tabManager.activeTabFlow.value
+        val host = UrlUtils.extractNormalizedHost(active.url)
+        if (host.isEmpty()) return
+
+        if (active.isPrivate) {
+            tabManager.setPrivateHostWhitelisted(host, paused)
+        } else {
+            prefs.setHostWhitelisted(host, paused)
+        }
+
+        val session = tabManager.getSession(active.id)
+        session?.settings?.useTrackingProtection = !paused
+        tabManager.updateTab(active.id) { it.copy(isSiteShieldPaused = paused) }
+
+        GeckoEngine.setUBlockSitePause(
+            url = active.url,
+            host = host,
+            isPrivate = active.isPrivate,
+            paused = paused
+        )
+        syncPolicyToExtensions()
+
+        if (!UrlUtils.isInternalHome(active.url)) {
+            session?.reload()
+        }
+    }
 
     override fun onSelectTab(tabId: String) {
         tabManager.selectTab(tabId)
@@ -575,7 +1180,14 @@ class MainActivity :
 
     override fun onCloseTab(tabId: String) {
         attachedTabIds.remove(tabId)
+        uBlockActionAttachedIds.remove(tabId)
+        val hadPrivate = tabManager.tabsFlow.value.any { it.isPrivate }
         tabManager.closeTab(tabId)
+        val stillHasPrivate = tabManager.tabsFlow.value.any { it.isPrivate }
+        if (hadPrivate && !stillHasPrivate) {
+            GeckoEngine.clearUBlockPrivatePauses()
+            syncPolicyToExtensions()
+        }
     }
 
     override fun onNewNormalTab() {
@@ -589,8 +1201,13 @@ class MainActivity :
     override fun onCloseAllIncognitoTabs() {
         tabManager.tabsFlow.value
             .filter { it.isPrivate }
-            .forEach { attachedTabIds.remove(it.id) }
+            .forEach {
+                attachedTabIds.remove(it.id)
+                uBlockActionAttachedIds.remove(it.id)
+            }
         tabManager.closeAllPrivateTabs()
+        GeckoEngine.clearUBlockPrivatePauses()
+        syncPolicyToExtensions()
     }
 
     private fun toggleDesktopModeForActiveTab(enabled: Boolean) {
@@ -609,7 +1226,7 @@ class MainActivity :
         val active = tabManager.activeTabFlow.value
         val session = tabManager.getSession(active.id)
         val isHome = UrlUtils.isInternalHome(active.url)
-        val bookmarked = !isHome && db.isBookmarked(active.url)
+        val bookmarked = !isHome && (active.url in bookmarkedUrls)
 
         val popup = PopupMenu(this, anchor)
         popup.menuInflater.inflate(R.menu.menu_browser, popup.menu)
@@ -652,10 +1269,18 @@ class MainActivity :
                 }
                 R.id.action_bookmark_toggle -> {
                     if (bookmarked) {
-                        db.removeBookmarkByUrl(active.url)
+                        bookmarkedUrls.remove(active.url)
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { db.removeBookmarkByUrl(active.url) }
+                            refreshHomeData()
+                        }
                         Snackbar.make(binding.root, R.string.bookmark_removed, Snackbar.LENGTH_SHORT).show()
                     } else {
-                        db.addBookmark(active.title, active.url)
+                        bookmarkedUrls.add(active.url)
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { db.addBookmark(active.title, active.url) }
+                            refreshHomeData()
+                        }
                         Snackbar.make(binding.root, R.string.bookmark_saved, Snackbar.LENGTH_SHORT).show()
                     }
                     true
@@ -671,10 +1296,15 @@ class MainActivity :
                     true
                 }
                 R.id.action_share -> {
+                    val shareUrl = if (prefs.cleanShareUrls) {
+                        UrlUtils.cleanTrackingParams(active.url)
+                    } else {
+                        active.url
+                    }
                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_SUBJECT, active.title)
-                        putExtra(Intent.EXTRA_TEXT, active.url)
+                        putExtra(Intent.EXTRA_TEXT, shareUrl)
                     }
                     startActivity(Intent.createChooser(shareIntent, getString(R.string.menu_share)))
                     true
@@ -705,6 +1335,42 @@ class MainActivity :
     }
 
     private fun attachDelegates(tabId: String, session: GeckoSession) {
+        session.contentBlockingDelegate = object : ContentBlocking.Delegate {
+            override fun onContentBlocked(
+                session: GeckoSession,
+                event: ContentBlocking.BlockEvent
+            ) {
+                val domain = UrlUtils.extractNormalizedHost(event.uri).ifEmpty { event.uri }
+                tabManager.recordBlockedDomain(tabId, domain)
+            }
+        }
+
+        session.mediaSessionDelegate = object : MediaSession.Delegate {
+            override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                isVideoPlaying = true
+                updateKeepScreenOn()
+            }
+
+            override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                isVideoPlaying = false
+                updateKeepScreenOn()
+            }
+
+            override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+                isVideoPlaying = false
+                updateKeepScreenOn()
+            }
+
+            override fun onFullscreen(
+                session: GeckoSession,
+                mediaSession: MediaSession,
+                enabled: Boolean,
+                meta: MediaSession.ElementMetadata?
+            ) {
+                setFullscreenUi(enabled, meta)
+            }
+        }
+
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(
                 session: GeckoSession,
@@ -718,10 +1384,18 @@ class MainActivity :
                         current
                     } else {
                         val baseChanged = current.url.substringBefore('#') != url.substringBefore('#')
+                        val paused = isHostCurrentlyPaused(url, current.isPrivate)
+                        if (baseChanged) {
+                            session.settings.useTrackingProtection = !paused
+                        }
                         current.copy(
                             url = url,
                             title = if (baseChanged) "" else current.title,
-                            isSecure = if (baseChanged) false else current.isSecure
+                            isSecure = if (baseChanged) false else current.isSecure,
+                            blockedCount = if (baseChanged) 0 else current.blockedCount,
+                            trackerBlockedCount = if (baseChanged) 0 else current.trackerBlockedCount,
+                            blockedDomains = if (baseChanged) emptyList() else current.blockedDomains,
+                            isSiteShieldPaused = paused
                         )
                     }
                 }
@@ -774,6 +1448,22 @@ class MainActivity :
 
                 val parent = tabManager.tabsFlow.value.firstOrNull { it.id == tabId }
                 val isPrivate = parent?.isPrivate ?: false
+                val parentPaused = isHostCurrentlyPaused(parent?.url, isPrivate)
+
+                if (prefs.popupBlockStrict && !parentPaused) {
+                    val withinWindow = (System.currentTimeMillis() - lastTrustedBlankTimestamp) <= POPUP_CLICK_WINDOW_MS
+                    val matchesTrusted = withinWindow && (
+                        uri.isBlank() ||
+                            uri.equals("about:blank", ignoreCase = true) ||
+                            uri == lastTrustedBlankUrl ||
+                            lastTrustedBlankUrl.startsWith(uri.substringBefore('#'))
+                        )
+                    if (!matchesTrusted) {
+                        runOnUiThread { showPopupBlockedSnackbar(uri) }
+                        return GeckoResult.fromValue(null)
+                    }
+                }
+
                 val targetUrl = if (uri.isBlank()) "about:blank" else uri
                 val newTab = tabManager.openTab(
                     url = targetUrl,
@@ -826,11 +1516,12 @@ class MainActivity :
             }
 
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
-                setFullscreenUi(fullScreen)
+                setFullscreenUi(fullScreen, null)
             }
 
             override fun onCloseRequest(session: GeckoSession) {
                 attachedTabIds.remove(tabId)
+                uBlockActionAttachedIds.remove(tabId)
                 tabManager.closeTab(tabId)
             }
 
@@ -939,6 +1630,17 @@ class MainActivity :
         }
     }
 
+    private fun showPopupBlockedSnackbar(uri: String) {
+        val bar = Snackbar.make(binding.root, R.string.popup_blocked_prompt, Snackbar.LENGTH_LONG)
+        if (uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)) {
+            bar.setAction(R.string.popup_blocked_open) {
+                val active = tabManager.activeTabFlow.value
+                openNewTabAndLoad(uri, isPrivate = active.isPrivate)
+            }
+        }
+        bar.show()
+    }
+
     private fun promptOpenExternalApp(uriString: String) {
         Snackbar.make(binding.root, R.string.external_app_prompt, Snackbar.LENGTH_LONG)
             .setAction(R.string.external_app_open) {
@@ -956,17 +1658,49 @@ class MainActivity :
             .show()
     }
 
-    private fun setFullscreenUi(fullScreen: Boolean) {
+    private fun updateKeepScreenOn() {
+        if (isFullscreen || isVideoPlaying) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun setFullscreenUi(fullScreen: Boolean, meta: MediaSession.ElementMetadata?) {
+        if (isFullscreen == fullScreen && meta == null) return
         isFullscreen = fullScreen
         binding.toolbarContainer.visibility = if (fullScreen) View.GONE else View.VISIBLE
+        binding.bottomBar.visibility =
+            if (fullScreen || binding.etUrl.hasFocus()) View.GONE else View.VISIBLE
+        binding.videoOverlay.root.visibility = if (fullScreen) View.VISIBLE else View.GONE
+
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (fullScreen) {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
+
+            if (meta != null && meta.width > meta.height) {
+                currentOrientationIsLandscape = true
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+            binding.videoOverlay.scrollVideoQuickBar.visibility = View.VISIBLE
+            binding.videoOverlay.btnToggleVideoBar.visibility = View.GONE
+            scheduleQuickBarAutoHide()
         } else {
             controller.show(WindowInsetsCompat.Type.systemBars())
+            uiHandler.removeCallbacks(hideQuickBarRunnable)
+            if (isTouchLocked) {
+                setTouchLocked(false)
+            }
+            if (isAspectFill) {
+                isAspectFill = false
+                GeckoEngine.sendVideoCommand("SET_ASPECT_FILL", JSONObject().put("fill", false))
+            }
+            currentOrientationIsLandscape = false
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+        updateKeepScreenOn()
     }
 
     private fun showKeyboard(target: View) {
@@ -980,9 +1714,16 @@ class MainActivity :
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
         attachedTabIds.clear()
+        uBlockActionAttachedIds.clear()
         tabManager.closeAll()
         db.close()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val MAX_LIVE_SESSIONS = 6
+        private const val POPUP_CLICK_WINDOW_MS = 1500L
     }
 }
