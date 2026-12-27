@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Khiên Browser</string>
+    <string name="search_hint">Tìm kiếm hoặc nhập địa chỉ web</string>
+    <string name="home_title">Duyệt web sạch, không quảng cáo</string>
+    <string name="home_subtitle">uBlock Origin đang bật • Tìm kiếm không cần đăng nhập Google</string>
+    <string name="home_search_hint">Tìm kiếm với %1$s…</string>
+    <string name="home_new_incognito">Mở tab Ẩn danh</string>
+    <string name="home_bookmarks_title">Dấu trang đã lưu</string>
+    <string name="home_bookmarks_empty">Chưa có dấu trang nào. Bấm dấu trang trong menu để lưu trang yêu thích.</string>
+
+    <string name="shield_title">Khiên chống quảng cáo</string>
+    <string name="shield_ublock_active">uBlock Origin: Đang hoạt động (kể cả Ẩn danh)</string>
+    <string name="shield_ublock_loading">uBlock Origin: Đang khởi tạo…</string>
+    <string name="shield_etp_active">Chống theo dõi nghiêm ngặt: Đang bật</string>
+    <string name="shield_open_ublock_dashboard">Mở bảng điều khiển uBlock Origin</string>
+    <string name="shield_desktop_mode">Chế độ trang web cho máy tính</string>
+    <string name="shield_incognito_badge">Đang ở chế độ Ẩn danh — không lưu lịch sử</string>
+
+    <string name="menu_back">Quay lại</string>
+    <string name="menu_forward">Tiến tới</string>
+    <string name="menu_reload">Tải lại</string>
+    <string name="menu_new_tab">Tab mới</string>
+    <string name="menu_new_incognito">Tab ẩn danh mới</string>
+    <string name="menu_bookmark_add">Lưu dấu trang</string>
+    <string name="menu_bookmark_remove">Xóa khỏi dấu trang</string>
+    <string name="menu_desktop_site">Trang web cho máy tính</string>
+    <string name="menu_find_in_page">Tìm trong trang</string>
+    <string name="menu_share">Chia sẻ liên kết</string>
+    <string name="menu_bookmarks">Dấu trang</string>
+    <string name="menu_history">Lịch sử</string>
+    <string name="menu_downloads">Tệp đã tải</string>
+    <string name="menu_settings">Cài đặt</string>
+
+    <string name="tabs_title">Các tab đang mở</string>
+    <string name="tabs_new_normal">+ Tab mới</string>
+    <string name="tabs_new_incognito">+ Ẩn danh</string>
+    <string name="tabs_close_all_incognito">Đóng tất cả ẩn danh</string>
+    <string name="tabs_incognito_label">Ẩn danh</string>
+    <string name="tabs_untitled">Tab mới</string>
+
+    <string name="find_hint">Tìm từ khóa trong trang…</string>
+    <string name="find_count_fmt">%1$d/%2$d</string>
+
+    <string name="external_app_prompt">Trang muốn mở ứng dụng ngoài?</string>
+    <string name="external_app_open">Mở</string>
+    <string name="external_app_blocked">Đã chặn chuyển hướng ứng dụng ngoài</string>
+    <string name="download_started">Đang tải xuống: %1$s</string>
+    <string name="download_failed">Không thể tải tệp này</string>
+    <string name="bookmark_saved">Đã lưu dấu trang</string>
+    <string name="bookmark_removed">Đã xóa dấu trang</string>
+
+    <string name="bookmarks_title">Dấu trang</string>
+    <string name="bookmarks_empty">Chưa có dấu trang nào</string>
+    <string name="history_title">Lịch sử duyệt web</string>
+    <string name="history_empty">Chưa có lịch sử duyệt web</string>
+    <string name="history_search_hint">Tìm trong lịch sử…</string>
+    <string name="history_clear_all">Xóa tất cả</string>
+    <string name="history_cleared">Đã xóa toàn bộ lịch sử</string>
+
+    <string name="settings_title">Cài đặt trình duyệt</string>
+    <string name="settings_search_engine_title">Công cụ tìm kiếm mặc định</string>
+    <string name="settings_search_engine_desc">Startpage mặc định dùng kết quả Google nhưng không bao giờ bắt đăng nhập.</string>
+    <string name="settings_https_only">Chỉ kết nối HTTPS (nâng cao bảo mật)</string>
+    <string name="settings_desktop_default">Mặc định mở giao diện máy tính</string>
+    <string name="settings_ublock_dashboard">Mở cài đặt &amp; bộ lọc uBlock Origin</string>
+    <string name="settings_clear_history">Xóa toàn bộ lịch sử duyệt web</string>
+    <string name="settings_clear_cookies">Xóa cookie &amp; dữ liệu trang web</string>
+    <string name="settings_cookies_cleared">Đã xóa dữ liệu duyệt web</string>
+</resources>
