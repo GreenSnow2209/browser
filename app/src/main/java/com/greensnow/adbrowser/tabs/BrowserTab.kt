@@ -12,5 +12,10 @@ data class BrowserTab(
     val canGoForward: Boolean = false,
     val progress: Int = 0,
     val isLoading: Boolean = false,
-    val isSecure: Boolean = false
+    val isSecure: Boolean = false,
+    val blockedCount: Int = 0,
+    val trackerBlockedCount: Int = 0,
+    val blockedDomains: List<String> = emptyList(),
+    val isHibernated: Boolean = false,
+    val isSiteShieldPaused: Boolean = false
 )

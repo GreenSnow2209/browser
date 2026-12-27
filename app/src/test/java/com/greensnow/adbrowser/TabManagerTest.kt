@@ -88,4 +88,68 @@ class TabManagerTest {
         assertTrue(created.all { it.closed })
         assertTrue(manager.tabsFlow.value.isEmpty())
     }
+
+    @Test
+    fun `opening tabs beyond maxLiveSessions hibernates older normal tabs and wakes on selectTab`() {
+        val created = mutableListOf<FakeSession>()
+        val recreatedIds = mutableListOf<String>()
+        val manager = TabManager(
+            sessionFactory = { isPrivate, isDesktop ->
+                FakeSession(isPrivate, isDesktop).also { created.add(it) }
+            },
+            sessionCloser = { it.closed = true },
+            maxLiveSessions = 3,
+            onSessionRecreated = { tab, _ -> recreatedIds.add(tab.id) }
+        )
+        val firstTab = manager.activeTabFlow.value
+        val firstSession = manager.getSession(firstTab.id)!!
+
+        val pTab = manager.openTab("https://private.example", isPrivate = true, isDesktop = false, select = true)
+        manager.openTab("https://one.example", isPrivate = false, isDesktop = false, select = true)
+        manager.openTab("https://two.example", isPrivate = false, isDesktop = false, select = true)
+        manager.openTab("https://three.example", isPrivate = false, isDesktop = false, select = true)
+
+        assertTrue(firstSession.closed)
+        assertEquals(null, manager.getSession(firstTab.id))
+        assertTrue(manager.tabsFlow.value.first { it.id == firstTab.id }.isHibernated)
+        assertFalse(manager.getSession(pTab.id)!!.closed)
+
+        manager.selectTab(firstTab.id)
+        val woken = manager.activeTabFlow.value
+        assertFalse(woken.isHibernated)
+        assertTrue(manager.getSession(firstTab.id) != null)
+        assertTrue(firstTab.id in recreatedIds)
+    }
+
+    @Test
+    fun `hibernateBackgroundNormalTabs keeps active tab live and hibernates background normal tabs`() {
+        val (manager, _) = createManager()
+        val first = manager.activeTabFlow.value
+        val second = manager.openTab("https://two.example", isPrivate = false, isDesktop = false, select = true)
+
+        val hibernatedCount = manager.hibernateBackgroundNormalTabs(keepCount = 1)
+        assertEquals(1, hibernatedCount)
+        assertTrue(manager.tabsFlow.value.first { it.id == first.id }.isHibernated)
+        assertFalse(manager.tabsFlow.value.first { it.id == second.id }.isHibernated)
+    }
+
+    @Test
+    fun `recordBlockedDomain deduplicates and private whitelist clears when private tabs close`() {
+        val (manager, _) = createManager()
+        val p1 = manager.openTab("https://video.example", isPrivate = true, isDesktop = false, select = true)
+        manager.recordBlockedDomain(p1.id, "ads.example.com")
+        manager.recordBlockedDomain(p1.id, "ads.example.com")
+        manager.recordBlockedDomain(p1.id, "tracker.example.com")
+
+        val tab = manager.activeTabFlow.value
+        assertEquals(listOf("ads.example.com", "tracker.example.com"), tab.blockedDomains)
+        assertEquals(3, tab.trackerBlockedCount)
+
+        manager.setPrivateHostWhitelisted("Video.Example", true)
+        assertTrue(manager.isPrivateHostWhitelisted("video.example"))
+
+        manager.closeAllPrivateTabs()
+        assertFalse(manager.isPrivateHostWhitelisted("video.example"))
+        assertTrue(manager.getPrivateWhitelistedHosts().isEmpty())
+    }
 }
