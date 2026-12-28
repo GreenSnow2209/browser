@@ -45,7 +45,10 @@ class UiSmokeTest {
         val mainBinding = ActivityMainBinding.inflate(inflater)
         assertNotNull(mainBinding.geckoView)
         assertNotNull(mainBinding.homeView.chipGroupFrequent)
+        assertNotNull(mainBinding.homeView.cardHomeSearch)
         assertNotNull(mainBinding.videoOverlay.btnUnlockTouch)
+        assertNotNull(mainBinding.videoOverlay.btnToggleVideoBar)
+        assertNotNull(mainBinding.videoOverlay.btnVideoExitFullscreen)
         assertNotNull(mainBinding.bottomBar)
         val frequentChip = com.google.android.material.chip.Chip(context).apply {
             text = "example.com"
@@ -55,6 +58,7 @@ class UiSmokeTest {
 
         val shieldBinding = BottomSheetShieldBinding.inflate(inflater)
         assertNotNull(shieldBinding.switchSiteShieldPause)
+        assertNotNull(shieldBinding.tvShieldHost)
 
         val tabsBinding = BottomSheetTabsBinding.inflate(inflater)
         assertNotNull(tabsBinding.rvTabs)
@@ -76,6 +80,10 @@ class UiSmokeTest {
         sheet.show(activity.supportFragmentManager, "shield")
         activity.supportFragmentManager.executePendingTransactions()
         assertTrue(sheet.isAdded)
+        val tvHost = sheet.dialog?.findViewById<android.widget.TextView>(R.id.tvShieldHost)
+        assertNotNull(tvHost)
+        assertTrue(tvHost?.visibility == android.view.View.VISIBLE)
+        assertTrue(tvHost?.text?.contains("example.com") == true)
     }
 
     @Test

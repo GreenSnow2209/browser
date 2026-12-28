@@ -5,14 +5,15 @@
     <string name="home_title">Duyệt web sạch, không quảng cáo</string>
     <string name="home_subtitle">uBlock Origin đang bật • Tìm kiếm không cần đăng nhập Google</string>
     <string name="home_search_hint">Tìm kiếm với %1$s…</string>
-    <string name="home_new_incognito">Mở tab Ẩn danh</string>
+    <string name="home_new_incognito">Tab ẩn danh</string>
     <string name="home_bookmarks_title">Dấu trang đã lưu</string>
     <string name="home_bookmarks_empty">Chưa có dấu trang nào. Bấm dấu trang trong menu để lưu trang yêu thích.</string>
 
     <string name="shield_title">Khiên chống quảng cáo</string>
+    <string name="shield_host_subtitle">Trang hiện tại: %1$s</string>
     <string name="shield_ublock_active">uBlock Origin: Đang hoạt động (kể cả Ẩn danh)</string>
     <string name="shield_ublock_loading">uBlock Origin: Đang khởi tạo…</string>
-    <string name="shield_etp_active">Chống theo dõi nghiêm ngặt: Đang bật</string>
+    <string name="shield_etp_active">Chống theo dõi &amp; cô lập cookie: Đang bật</string>
     <string name="shield_open_ublock_dashboard">Mở bảng điều khiển uBlock Origin</string>
     <string name="shield_desktop_mode">Chế độ trang web cho máy tính</string>
     <string name="shield_incognito_badge">Đang ở chế độ Ẩn danh — không lưu lịch sử</string>
@@ -20,6 +21,7 @@
     <string name="menu_back">Quay lại</string>
     <string name="menu_forward">Tiến tới</string>
     <string name="menu_reload">Tải lại</string>
+    <string name="menu_stop">Dừng tải</string>
     <string name="menu_new_tab">Tab mới</string>
     <string name="menu_new_incognito">Tab ẩn danh mới</string>
     <string name="menu_bookmark_add">Lưu dấu trang</string>

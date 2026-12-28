@@ -68,7 +68,27 @@
         }).catch(() => {});
     }, { capture: true, passive: true });
 
-    // 2. Block unsolicited background window.open() popups
+    // 2. Block unsolicited background window.open() popups safely
+    function createBlockedWindowStub(pageWin) {
+        try {
+            if (typeof cloneInto === 'function') {
+                return cloneInto({
+                    closed: false,
+                    opener: null,
+                    name: '',
+                    focus: function() {},
+                    blur: function() {},
+                    close: function() {},
+                    postMessage: function() {},
+                    location: { href: '' }
+                }, pageWin, { cloneFunctions: true });
+            }
+        } catch (_e) {
+            // Fallback to null if cloning is disallowed
+        }
+        return null;
+    }
+
     try {
         if (typeof exportFunction === 'function' && window.wrappedJSObject) {
             const pageWin = window.wrappedJSObject;
@@ -82,19 +102,28 @@
                                 type: 'POPUP_BLOCKED_DOM',
                                 url: typeof url === 'string' ? url : ''
                             }).catch(() => {});
-                            return null;
+                            return createBlockedWindowStub(pageWin);
                         }
                     }
+                    let opened = null;
                     switch (arguments.length) {
                         case 0:
-                            return origOpen.call(this);
+                            opened = origOpen.call(this);
+                            break;
                         case 1:
-                            return origOpen.call(this, url);
+                            opened = origOpen.call(this, url);
+                            break;
                         case 2:
-                            return origOpen.call(this, url, name);
+                            opened = origOpen.call(this, url, name);
+                            break;
                         default:
-                            return origOpen.call(this, url, name, features);
+                            opened = origOpen.call(this, url, name, features);
+                            break;
                     }
+                    if (!opened && policy.popupBlockStrict && !isHostPaused()) {
+                        return createBlockedWindowStub(pageWin);
+                    }
+                    return opened;
                 }, pageWin);
             }
         }
@@ -246,7 +275,7 @@
             if (z < 100) continue;
             const rect = el.getBoundingClientRect();
             if (rect.width < vw * 0.45 || rect.height < vh * 0.3) continue;
-            if (el.querySelector('video, input[type="password"]')) continue;
+            if (el.querySelector('video, input[type="password"]') || el.querySelectorAll('img').length >= 3) continue;
 
             const text = (el.textContent || '').toLowerCase();
             const isNag = AD_NAG_KEYWORDS.some((kw) => text.includes(kw));
@@ -262,6 +291,175 @@
         }
     }
 
+    // 5. Lazy-loaded comic/story thumbnail rescue
+    const LAZY_ATTRS = [
+        'data-src', 'data-original', 'data-lazy-src', 'data-lazysrc',
+        'data-src-img', 'data-echo', 'data-cfsrc', 'data-img', 'data-thumb', 'data-url'
+    ];
+    const PLACEHOLDER_SRC_RE = /(^|\/|_|-)(placeholder|loading|loader|spinner|blank|empty|pixel|spacer|1x1|lazyload|lazy-load|no-image|default-thumb)([._-]|$)/i;
+
+    function normalizeImageUrl(raw) {
+        if (typeof raw !== 'string') return '';
+        const val = raw.trim();
+        if (!val || val === 'about:blank' || val.startsWith('data:') || val.startsWith('javascript:')) return '';
+        if (val.startsWith('//')) return window.location.protocol + val;
+        if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('/')) return val;
+        return '';
+    }
+
+    function isPlaceholderSrc(src) {
+        const val = (src || '').trim();
+        if (!val || val === 'about:blank' || val.startsWith('data:image/')) return true;
+        return PLACEHOLDER_SRC_RE.test(val);
+    }
+
+    function pickLazyImageUrl(el, excludeSrc) {
+        for (const attr of LAZY_ATTRS) {
+            const candidate = normalizeImageUrl(el.getAttribute(attr));
+            if (candidate && candidate !== excludeSrc && !PLACEHOLDER_SRC_RE.test(candidate)) {
+                return candidate;
+            }
+        }
+        return '';
+    }
+
+    function promoteLazyImage(el) {
+        if (!el || el.nodeType !== 1) return;
+        if (el.tagName === 'IMG') {
+            const currentAttrSrc = (el.getAttribute('src') || '').trim();
+            const failedLoad = el.complete && el.naturalWidth === 0 && currentAttrSrc.length > 0;
+            if (isPlaceholderSrc(currentAttrSrc) || failedLoad) {
+                const target = pickLazyImageUrl(el, failedLoad ? currentAttrSrc : '');
+                if (target) {
+                    el.setAttribute('src', target);
+                }
+            }
+            const dataSrcset = (el.getAttribute('data-srcset') || '').trim();
+            if (dataSrcset && !el.getAttribute('srcset')) {
+                el.setAttribute('srcset', dataSrcset);
+            }
+            if (!el.dataset.adbrowserImgFallback) {
+                el.dataset.adbrowserImgFallback = '1';
+                el.addEventListener('error', () => {
+                    if (el.dataset.adbrowserImgFallbackUsed) return;
+                    const failedUrl = (el.getAttribute('src') || '').trim();
+                    const alt = pickLazyImageUrl(el, failedUrl);
+                    if (alt && alt !== failedUrl) {
+                        el.dataset.adbrowserImgFallbackUsed = '1';
+                        el.setAttribute('src', alt);
+                    }
+                }, { passive: true });
+            }
+        } else {
+            const rawBg = el.getAttribute('data-bg') || el.getAttribute('data-background-image');
+            const targetBg = normalizeImageUrl(rawBg);
+            if (targetBg && (!el.style.backgroundImage || el.style.backgroundImage === 'none')) {
+                el.style.backgroundImage = 'url("' + targetBg.replace(/"/g, '\\"') + '")';
+            }
+        }
+    }
+
+    let lazyObserver = null;
+    function getLazyObserver() {
+        if (lazyObserver || typeof IntersectionObserver !== 'function') return lazyObserver;
+        lazyObserver = new IntersectionObserver((entries, obs) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                promoteLazyImage(entry.target);
+                obs.unobserve(entry.target);
+            }
+        }, { rootMargin: '450px 0px' });
+        return lazyObserver;
+    }
+
+    function scanLazyThumbnails() {
+        if (!document.body) return;
+        const selector = 'img[data-src], img[data-original], img[data-lazy-src], img[data-lazysrc], img[data-echo], img[data-cfsrc], [data-bg], [data-background-image]';
+        const nodes = document.querySelectorAll(selector);
+        const obs = getLazyObserver();
+        const vh = window.innerHeight || 800;
+        for (const el of nodes) {
+            if (el.dataset.adbrowserLazyQueued) continue;
+            el.dataset.adbrowserLazyQueued = '1';
+            const rect = el.getBoundingClientRect();
+            if (rect.top < vh + 450 && rect.bottom > -200) {
+                promoteLazyImage(el);
+            } else if (obs) {
+                obs.observe(el);
+            }
+        }
+    }
+
+    // 6. Disarm invisible clickjack traps over video players & sync multi-video transitions
+    const PLAYER_CONTROL_CLASS_RE = /(ytp-|vjs-|plyr|jw-|art-|dplayer|shaka-|control|progress|seek|play|pause|volume|fullscreen)/i;
+
+    function isTransparentTrapOverlay(el, video) {
+        if (!el || el === video || el === document.body || el === document.documentElement) return false;
+        if (el.contains(video)) return false;
+        if (video.contains(el)) return false;
+        const cls = typeof el.className === 'string' ? el.className : '';
+        if (PLAYER_CONTROL_CLASS_RE.test(cls)) return false;
+        if (el.querySelector('button, input, [role="button"], [role="slider"], svg, video')) return false;
+        if ((el.textContent || '').trim().length > 0) return false;
+
+        const st = window.getComputedStyle(el);
+        if (st.pointerEvents === 'none' || st.display === 'none' || st.visibility === 'hidden') return false;
+        if (st.position !== 'absolute' && st.position !== 'fixed') return false;
+        const bg = st.backgroundColor || '';
+        const isTransparent = st.opacity === '0' || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)';
+        return isTransparent && (el.tagName === 'A' || el.tagName === 'DIV' || el.tagName === 'INS');
+    }
+
+    function disarmVideoClickTraps() {
+        if (isHostPaused() || !document.elementsFromPoint) return;
+        const videos = [];
+        collectVideos(document, videos);
+        for (const video of videos) {
+            if (!video.dataset.adbrowserVideoHook) {
+                video.dataset.adbrowserVideoHook = '1';
+                video.addEventListener('emptied', () => {
+                    delete video.dataset.adbrowserSpeed;
+                    setTimeout(disarmVideoClickTraps, 250);
+                }, { passive: true });
+                video.addEventListener('loadedmetadata', () => {
+                    if (currentAspectFill) {
+                        applyAspectFill(video, true);
+                    }
+                    setTimeout(disarmVideoClickTraps, 150);
+                }, { passive: true });
+            }
+            if (video.parentElement) {
+                for (const sibling of video.parentElement.children) {
+                    if (isTransparentTrapOverlay(sibling, video)) {
+                        sibling.style.setProperty('pointer-events', 'none', 'important');
+                    }
+                }
+            }
+            const rect = video.getBoundingClientRect();
+            if (rect.width < 80 || rect.height < 60) continue;
+            const cx = rect.left + rect.width * 0.5;
+            const cy = rect.top + rect.height * 0.5;
+            if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) continue;
+            const stack = document.elementsFromPoint(cx, cy);
+            for (const el of stack) {
+                if (el === video) break;
+                if (isTransparentTrapOverlay(el, video)) {
+                    el.style.setProperty('pointer-events', 'none', 'important');
+                }
+            }
+        }
+    }
+
+    let domScanTimer = null;
+    function scheduleDomEnhance() {
+        if (domScanTimer) return;
+        domScanTimer = setTimeout(() => {
+            domScanTimer = null;
+            scanLazyThumbnails();
+            disarmVideoClickTraps();
+        }, 150);
+    }
+
     function scheduleAntiNagCheck() {
         if (window !== window.top || nagCheckCount >= 10) return;
         if (nagTimer) return;
@@ -272,13 +470,23 @@
         }, 650);
     }
 
-    if (window === window.top) {
-        window.addEventListener('DOMContentLoaded', scheduleAntiNagCheck, { once: true });
+    if (document.readyState === 'loading') {
+        window.addEventListener('DOMContentLoaded', () => {
+            scheduleAntiNagCheck();
+            scheduleDomEnhance();
+        }, { once: true });
+    } else {
+        scheduleAntiNagCheck();
+        scheduleDomEnhance();
+    }
+
+    window.addEventListener('scroll', scheduleDomEnhance, { passive: true });
+
+    if (document.documentElement) {
         const observer = new MutationObserver(() => {
-            if (nagCheckCount < 10) {
+            scheduleDomEnhance();
+            if (window === window.top && nagCheckCount < 10) {
                 scheduleAntiNagCheck();
-            } else {
-                observer.disconnect();
             }
         });
         observer.observe(document.documentElement, { childList: true, subtree: true });

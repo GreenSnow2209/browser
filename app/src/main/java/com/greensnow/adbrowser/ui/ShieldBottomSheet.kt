@@ -44,6 +44,13 @@ class ShieldBottomSheet : BottomSheetDialogFragment() {
         val blockedDomains = arguments?.getStringArrayList(ARG_BLOCKED_DOMAINS).orEmpty()
         val listener = (parentFragment as? Listener) ?: (activity as? Listener)
 
+        if (host.isNotBlank()) {
+            binding.tvShieldHost.text = getString(R.string.shield_host_subtitle, host)
+            binding.tvShieldHost.visibility = View.VISIBLE
+        } else {
+            binding.tvShieldHost.visibility = View.GONE
+        }
+
         binding.tvIncognitoBadge.visibility = if (isPrivate) View.VISIBLE else View.GONE
 
         val totalBlocked = blockedCount + trackerBlockedCount

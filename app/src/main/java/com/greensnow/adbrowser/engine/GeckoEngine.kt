@@ -70,17 +70,17 @@ object GeckoEngine {
             val prefs = BrowserPrefs(appContext)
 
             val contentBlockingSettings = ContentBlocking.Settings.Builder()
-                .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.STRICT)
-                .enhancedTrackingProtectionCategory(ContentBlocking.EtpCategory.STRICT)
-                .antiTracking(ContentBlocking.AntiTracking.STRICT)
-                .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
+                .enhancedTrackingProtectionLevel(ContentBlocking.EtpLevel.DEFAULT)
+                .enhancedTrackingProtectionCategory(ContentBlocking.EtpCategory.STANDARD)
+                .antiTracking(ContentBlocking.AntiTracking.DEFAULT)
+                .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
                 .cookieBehaviorPrivateMode(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
                 .safeBrowsing(ContentBlocking.SafeBrowsing.DEFAULT)
                 .bounceTrackingProtectionMode(
                     ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED
                 )
                 .emailTrackerBlockingPrivateMode(true)
-                .strictSocialTrackingProtection(true)
+                .strictSocialTrackingProtection(false)
                 .cookiePurging(true)
                 .queryParameterStrippingEnabled(true)
                 .queryParameterStrippingPrivateBrowsingEnabled(true)
@@ -110,7 +110,7 @@ object GeckoEngine {
                 )
                 .build()
 
-            runtimeSettings.setFingerprintingProtection(true)
+            runtimeSettings.setFingerprintingProtection(false)
             runtimeSettings.setBaselineFingerprintingProtection(true)
 
             val created = GeckoRuntime.create(appContext, runtimeSettings)

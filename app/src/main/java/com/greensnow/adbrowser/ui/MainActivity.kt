@@ -99,6 +99,10 @@ class MainActivity :
     private var lastTrustedBlankUrl: String = ""
     private var lastTrustedBlankTimestamp: Long = 0L
     private var lastRenderedIsHome: Boolean? = null
+    private var lastAppliedPrivateTheme: Boolean? = null
+    private var lastRenderedUrlRaw: String? = null
+    private var lastSecurityMode: Int = -1
+    private var lastReloadIsLoading: Boolean? = null
     private var pendingAndroidPermissionCallback: GeckoSession.PermissionDelegate.Callback? = null
 
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -315,7 +319,12 @@ class MainActivity :
         binding.btnReloadUrl.setOnClickListener {
             val active = tabManager.activeTabFlow.value
             if (!UrlUtils.isInternalHome(active.url)) {
-                tabManager.getSession(active.id)?.reload()
+                val session = tabManager.getSession(active.id)
+                if (active.isLoading) {
+                    session?.stop()
+                } else {
+                    session?.reload()
+                }
             }
         }
 
@@ -413,6 +422,7 @@ class MainActivity :
     }
 
     private fun returnActiveTabToHome() {
+        resetVideoSessionState(exitSessionFullscreen = true)
         val active = tabManager.activeTabFlow.value
         val session = tabManager.getSession(active.id)
         session?.stop()
@@ -437,6 +447,15 @@ class MainActivity :
             if (hasFocus && !binding.etUrl.text.isNullOrEmpty()) View.VISIBLE else View.GONE
         binding.btnReloadUrl.visibility =
             if (!hasFocus && !isHome) View.VISIBLE else View.GONE
+        if (!hasFocus && !isHome && lastReloadIsLoading != tab.isLoading) {
+            lastReloadIsLoading = tab.isLoading
+            binding.btnReloadUrl.setImageResource(
+                if (tab.isLoading) R.drawable.ic_close else R.drawable.ic_refresh
+            )
+            binding.btnReloadUrl.contentDescription = getString(
+                if (tab.isLoading) R.string.menu_stop else R.string.menu_reload
+            )
+        }
     }
 
     private fun selectOverrideEngine(engine: SearchEngine) {
@@ -725,7 +744,7 @@ class MainActivity :
         )
 
         binding.geckoView.setOnTouchListener { view, event ->
-            if (!isFullscreen || isTouchLocked) {
+            if (!isFullscreen || isTouchLocked || !view.isShown) {
                 swipeMode = SwipeMode.NONE
                 return@setOnTouchListener false
             }
@@ -762,6 +781,11 @@ class MainActivity :
                             } else {
                                 SwipeMode.VOLUME
                             }
+                            val cancelEvent = MotionEvent.obtain(event).apply {
+                                action = MotionEvent.ACTION_CANCEL
+                            }
+                            view.onTouchEvent(cancelEvent)
+                            cancelEvent.recycle()
                             return@setOnTouchListener true
                         }
                         return@setOnTouchListener false
@@ -913,6 +937,9 @@ class MainActivity :
                     tabManager.activeTabFlow.collect { tab ->
                         val session = tabManager.getSession(tab.id)
                         if (session != null && activeSessionBoundId != tab.id) {
+                            if (activeSessionBoundId != null) {
+                                resetVideoSessionState(exitSessionFullscreen = true)
+                            }
                             activeSessionBoundId?.let { prevId ->
                                 if (prevId != tab.id) {
                                     tabManager.getSession(prevId)?.let { prevSession ->
@@ -941,22 +968,34 @@ class MainActivity :
         }
         lastRenderedIsHome = isHome
 
-        applyToolbarTheme(tab.isPrivate)
-        applyImePrivacyFlag(tab.isPrivate)
+        if (lastAppliedPrivateTheme != tab.isPrivate) {
+            applyToolbarTheme(tab.isPrivate)
+            applyImePrivacyFlag(tab.isPrivate)
+            lastAppliedPrivateTheme = tab.isPrivate
+        }
         renderShieldButton(tab)
 
-        if (!binding.etUrl.hasFocus()) {
+        if (!binding.etUrl.hasFocus() && lastRenderedUrlRaw != tab.url) {
             renderUrlDisplay(tab)
+            lastRenderedUrlRaw = tab.url
         }
         updateUrlActionButtons(binding.etUrl.hasFocus(), tab)
 
-        binding.ivSecurityIcon.setImageResource(
-            when {
-                tab.isPrivate -> R.drawable.ic_incognito
-                tab.isSecure -> R.drawable.ic_lock
-                else -> R.drawable.ic_search
-            }
-        )
+        val securityMode = when {
+            tab.isPrivate -> 2
+            tab.isSecure -> 1
+            else -> 0
+        }
+        if (securityMode != lastSecurityMode) {
+            lastSecurityMode = securityMode
+            binding.ivSecurityIcon.setImageResource(
+                when (securityMode) {
+                    2 -> R.drawable.ic_incognito
+                    1 -> R.drawable.ic_lock
+                    else -> R.drawable.ic_search
+                }
+            )
+        }
 
         binding.progressBar.visibility = if (tab.isLoading && !isHome) View.VISIBLE else View.GONE
         binding.progressBar.progress = tab.progress
@@ -1365,6 +1404,11 @@ class MainActivity :
                 updateKeepScreenOn()
             }
 
+            override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
+                isVideoPlaying = false
+                updateKeepScreenOn()
+            }
+
             override fun onFullscreen(
                 session: GeckoSession,
                 mediaSession: MediaSession,
@@ -1497,6 +1541,9 @@ class MainActivity :
 
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                if (tabId == tabManager.activeTabFlow.value.id && !UrlUtils.isInternalHome(url)) {
+                    resetVideoSessionState(exitSessionFullscreen = true)
+                }
                 tabManager.updateTab(tabId) { it.copy(isLoading = true, progress = 10) }
             }
 
@@ -1637,6 +1684,15 @@ class MainActivity :
                     GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS ->
                         GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
 
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ->
+                        GeckoResult.fromValue(
+                            if (tabId == tabManager.activeTabFlow.value.id) {
+                                GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                            } else {
+                                GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                            }
+                        )
+
                     GeckoSession.PermissionDelegate.PERMISSION_TRACKING ->
                         GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
 
@@ -1765,6 +1821,26 @@ class MainActivity :
         }
     }
 
+    private fun resetVideoSessionState(exitSessionFullscreen: Boolean) {
+        if (isTouchLocked) {
+            isTouchLocked = false
+        }
+        binding.videoOverlay.touchLockLayer.visibility = View.GONE
+        if (isFullscreen) {
+            if (exitSessionFullscreen) {
+                tabManager.getSession(tabManager.activeTabFlow.value.id)?.exitFullScreen()
+            }
+            setFullscreenUi(false, null)
+        }
+        isVideoPlaying = false
+        isAspectFill = false
+        if (currentVideoSpeed != 1.0f) {
+            currentVideoSpeed = 1.0f
+            updateSpeedButtonLabel()
+        }
+        updateKeepScreenOn()
+    }
+
     private fun setFullscreenUi(fullScreen: Boolean, meta: MediaSession.ElementMetadata?) {
         if (isFullscreen == fullScreen && meta == null) return
         isFullscreen = fullScreen
@@ -1791,6 +1867,8 @@ class MainActivity :
             uiHandler.removeCallbacks(hideQuickBarRunnable)
             if (isTouchLocked) {
                 setTouchLocked(false)
+            } else {
+                binding.videoOverlay.touchLockLayer.visibility = View.GONE
             }
             if (isAspectFill) {
                 isAspectFill = false
